@@ -1,0 +1,315 @@
+import type { D1Database } from "@cloudflare/workers-types";
+import type {
+  Activity,
+  ApiKey,
+  Campaign,
+  CampaignStatus,
+  Contact,
+  DailyMetric,
+  DashboardData,
+  Domain,
+  Segment,
+  SegmentRule,
+  Template,
+  TeamMember,
+  Workflow,
+  WorkspaceSettings,
+} from "@/lib/types";
+import { CONTACT_TOTAL } from "@/lib/types";
+import type {
+  CampaignInput,
+  ContactInput,
+  SegmentInput,
+  SettingsInput,
+  WorkflowInput,
+  WorkspaceStore,
+} from "@/lib/storage/types";
+
+type CampaignRow = { id: number; name: string; subject: string; status: string; audience: string; recipients: number; delivered: number; opens: number; clicks: number; content: string; sent_at: string | null; created_at: string; updated_at: string };
+type ContactRow = { id: number; email: string; first_name: string; last_name: string; status: string; segment: string; created_at: string; last_active_at: string };
+type WorkflowRow = { id: number; name: string; description: string; trigger: string; status: string; steps: number; entered: number; completed: number; updated_at: string };
+type TemplateRow = { id: number; name: string; category: string; subject: string; content: string; accent: string; updated_at: string };
+type ActivityRow = { id: number; type: string; title: string; detail: string; created_at: string };
+type MetricRow = { id: number; day: string; delivered: number; opens: number; clicks: number; contacts: number; unsubscribes: number };
+type SettingsRow = { id: number; workspace_name: string; from_name: string; from_email: string; reply_to: string; timezone: string; domain: string; plan: string; monthly_limit: number; public_key: string | null; email_tracking: string; customer_language: string };
+type SegmentRow = { id: number; name: string; description: string; type: string; rules: string; created_at: string };
+type ApiKeyRow = { id: number; name: string; key: string; access: string; scope: string; last_used_at: string | null; expires_at: string | null; created_at: string };
+type TeamMemberRow = { id: number; name: string; email: string; role: string; status: string; created_at: string };
+type DomainRow = { id: number; domain: string; status: string; created_at: string };
+
+const mapCampaign = (row: CampaignRow): Campaign => ({ id: row.id, name: row.name, subject: row.subject, status: row.status as CampaignStatus, audience: row.audience, recipients: row.recipients, delivered: row.delivered, opens: row.opens, clicks: row.clicks, content: row.content, sentAt: row.sent_at, createdAt: row.created_at, updatedAt: row.updated_at });
+const mapContact = (row: ContactRow): Contact => ({ id: row.id, email: row.email, firstName: row.first_name, lastName: row.last_name, status: row.status as Contact["status"], segment: row.segment, createdAt: row.created_at, lastActiveAt: row.last_active_at });
+const mapWorkflow = (row: WorkflowRow): Workflow => ({ id: row.id, name: row.name, description: row.description, trigger: row.trigger, status: row.status as Workflow["status"], steps: row.steps, entered: row.entered, completed: row.completed, updatedAt: row.updated_at });
+const mapTemplate = (row: TemplateRow): Template => ({ id: row.id, name: row.name, category: row.category, subject: row.subject, content: row.content, accent: row.accent as Template["accent"], updatedAt: row.updated_at });
+const mapActivity = (row: ActivityRow): Activity => ({ id: row.id, type: row.type as Activity["type"], title: row.title, detail: row.detail, createdAt: row.created_at });
+const parseRules = (raw: string): SegmentRule[] => {
+  try {
+    return JSON.parse(raw) as SegmentRule[];
+  } catch {
+    return [];
+  }
+};
+const mapSegment = (row: SegmentRow): Segment => ({ id: row.id, name: row.name, description: row.description, type: row.type as Segment["type"], rules: parseRules(row.rules), createdAt: row.created_at });
+const mapApiKey = (row: ApiKeyRow): ApiKey => ({ id: row.id, name: row.name, key: row.key, access: row.access, scope: row.scope, lastUsedAt: row.last_used_at, expiresAt: row.expires_at, createdAt: row.created_at });
+const mapTeamMember = (row: TeamMemberRow): TeamMember => ({ id: row.id, name: row.name, email: row.email, role: row.role as TeamMember["role"], status: row.status as TeamMember["status"], createdAt: row.created_at });
+const mapDomain = (row: DomainRow): Domain => ({ id: row.id, domain: row.domain, status: row.status as Domain["status"], createdAt: row.created_at });
+const mapSettings = (row: SettingsRow): WorkspaceSettings => ({ id: row.id, workspaceName: row.workspace_name, fromName: row.from_name, fromEmail: row.from_email, replyTo: row.reply_to, timezone: row.timezone, domain: row.domain, plan: row.plan, monthlyLimit: row.monthly_limit, publicKey: row.public_key, emailTracking: row.email_tracking ?? "enabled", customerLanguage: row.customer_language ?? "English (US)" });
+
+const defaultSettings: SettingsRow = {
+  id: 1,
+  workspace_name: "DUMAH",
+  from_name: "Dumah",
+  from_email: "hello@dumah.email",
+  reply_to: "alex@dumah.email",
+  timezone: "America/New_York",
+  domain: "dumah.email",
+  plan: "Scale",
+  monthly_limit: 250000,
+  public_key: null,
+  email_tracking: "enabled",
+  customer_language: "English (US)",
+};
+
+const randomHex = (bytes: number) => {
+  const buffer = new Uint8Array(bytes);
+  crypto.getRandomValues(buffer);
+  return Array.from(buffer, (byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+const randomKey = (prefix: string) => `${prefix}_${randomHex(24)}`;
+
+export class D1Store implements WorkspaceStore {
+  constructor(private readonly database: D1Database) {}
+
+  async ping() {
+    await this.database.prepare("SELECT 1").first();
+  }
+
+  async getDashboardData(): Promise<DashboardData> {
+    const [campaigns, contacts, workflows, templates, activities, metrics, settings, segments, apiKeys, teamMembers, domains] = await Promise.all([
+      this.database.prepare("SELECT * FROM campaigns ORDER BY updated_at DESC").all<CampaignRow>(),
+      this.database.prepare("SELECT * FROM contacts ORDER BY created_at DESC").all<ContactRow>(),
+      this.database.prepare("SELECT * FROM workflows ORDER BY updated_at DESC").all<WorkflowRow>(),
+      this.database.prepare("SELECT * FROM templates ORDER BY id").all<TemplateRow>(),
+      this.database.prepare("SELECT * FROM activities ORDER BY created_at DESC LIMIT 8").all<ActivityRow>(),
+      this.database.prepare("SELECT * FROM daily_metrics ORDER BY day").all<MetricRow>(),
+      this.database.prepare("SELECT * FROM workspace_settings WHERE id = 1").first<SettingsRow>(),
+      this.database.prepare("SELECT * FROM segments ORDER BY created_at DESC").all<SegmentRow>(),
+      this.database.prepare("SELECT * FROM api_keys ORDER BY created_at ASC").all<ApiKeyRow>(),
+      this.database.prepare("SELECT * FROM team_members ORDER BY created_at ASC").all<TeamMemberRow>(),
+      this.database.prepare("SELECT * FROM domains ORDER BY created_at ASC").all<DomainRow>(),
+    ]);
+
+    return {
+      campaigns: campaigns.results.map(mapCampaign),
+      contacts: contacts.results.map(mapContact),
+      workflows: workflows.results.map(mapWorkflow),
+      templates: templates.results.map(mapTemplate),
+      activities: activities.results.map(mapActivity),
+      metrics: metrics.results as DailyMetric[],
+      settings: settings ? mapSettings(settings) : mapSettings(defaultSettings),
+      segments: segments.results.map(mapSegment),
+      apiKeys: apiKeys.results.map(mapApiKey),
+      teamMembers: teamMembers.results.map(mapTeamMember),
+      domains: domains.results.map(mapDomain),
+    };
+  }
+
+  private async logActivity(type: string, title: string, detail: string) {
+    await this.database.prepare("INSERT INTO activities (type, title, detail) VALUES (?, ?, ?)").bind(type, title, detail).run();
+  }
+
+  async createCampaign(input: CampaignInput) {
+    const status = input.status ?? "draft";
+    const count = await this.database.prepare("SELECT COUNT(*) AS count FROM contacts").first<{ count: number }>();
+    const recipients = status === "draft" ? input.recipients ?? 0 : input.recipients ?? CONTACT_TOTAL + (count?.count ?? 0);
+    const delivered = status === "sent" ? input.delivered ?? Math.floor(recipients * 0.99) : input.delivered ?? 0;
+    const now = new Date().toISOString();
+    const sentAt = status === "sent" ? now : status === "scheduled" ? new Date(Date.now() + 86400000).toISOString() : null;
+    const row = await this.database.prepare("INSERT INTO campaigns (name, subject, status, audience, recipients, delivered, opens, clicks, content, sent_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?) RETURNING *")
+      .bind(input.name, input.subject, status, input.audience ?? "All subscribers", recipients, delivered, input.content ?? "", sentAt, now, now)
+      .first<CampaignRow>();
+    if (!row) throw new Error("Unable to create campaign.");
+    await this.logActivity("campaign", `${row.name} was ${status === "sent" ? "sent" : status === "scheduled" ? "scheduled" : "created"}`, status === "sent" ? `${delivered.toLocaleString()} emails delivered` : status === "scheduled" ? "Scheduled for tomorrow" : "Saved as a draft");
+    return mapCampaign(row);
+  }
+
+  async updateCampaign(id: number, input: Partial<CampaignInput>) {
+    const columns: Record<string, string> = { name: "name", subject: "subject", audience: "audience", content: "content", status: "status", recipients: "recipients", delivered: "delivered" };
+    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string | number]>;
+    const now = new Date().toISOString();
+    if (!entries.length) {
+      return this.getCampaignById(id);
+    }
+    const assignments = entries.map(([key]) => `${columns[key]} = ?`).join(", ");
+    const row = await this.database.prepare(`UPDATE campaigns SET ${assignments}, updated_at = ? WHERE id = ? RETURNING *`).bind(...entries.map(([, value]) => value), now, id).first<CampaignRow>();
+    if (row && input.status === "sent") await this.database.prepare("UPDATE campaigns SET sent_at = ? WHERE id = ?").bind(now, id).run();
+    return row ? mapCampaign(row) : null;
+  }
+
+  private async getCampaignById(id: number) {
+    const row = await this.database.prepare("SELECT * FROM campaigns WHERE id = ?").bind(id).first<CampaignRow>();
+    return row ? mapCampaign(row) : null;
+  }
+
+  async deleteCampaign(id: number) {
+    const campaign = await this.getCampaignById(id);
+    if (!campaign) return null;
+    await this.database.prepare("DELETE FROM campaigns WHERE id = ?").bind(id).run();
+    await this.logActivity("campaign", `${campaign.name} was deleted`, "Campaign removed from your project");
+    return campaign;
+  }
+
+  async createContact(input: ContactInput) {
+    const now = new Date().toISOString();
+    const row = await this.database.prepare("INSERT INTO contacts (email, first_name, last_name, status, segment, created_at, last_active_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *")
+      .bind(input.email, input.firstName, input.lastName ?? "", input.status ?? "subscribed", input.segment ?? "Newsletter", now, now)
+      .first<ContactRow>();
+    if (!row) throw new Error("Unable to add contact.");
+    await this.logActivity("contact", `${row.first_name} ${row.last_name} subscribed`.trim(), `Added to ${row.segment}`);
+    return mapContact(row);
+  }
+
+  async updateContact(id: number, input: Partial<ContactInput>) {
+    const columns: Record<string, string> = { email: "email", firstName: "first_name", lastName: "last_name", status: "status", segment: "segment" };
+    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string]>;
+    if (!entries.length) {
+      const row = await this.database.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first<ContactRow>();
+      return row ? mapContact(row) : null;
+    }
+    const row = await this.database.prepare(`UPDATE contacts SET ${entries.map(([key]) => `${columns[key]} = ?`).join(", ")} WHERE id = ? RETURNING *`).bind(...entries.map(([, value]) => value), id).first<ContactRow>();
+    return row ? mapContact(row) : null;
+  }
+
+  async deleteContact(id: number) {
+    const row = await this.database.prepare("DELETE FROM contacts WHERE id = ? RETURNING *").bind(id).first<ContactRow>();
+    return row ? mapContact(row) : null;
+  }
+
+  async createWorkflow(input: WorkflowInput) {
+    const now = new Date().toISOString();
+    const row = await this.database.prepare("INSERT INTO workflows (name, description, trigger, status, steps, entered, completed, updated_at) VALUES (?, ?, ?, ?, 1, 0, 0, ?) RETURNING *")
+      .bind(input.name, input.description, input.trigger ?? "event.user.signed_up", input.status ?? "draft", now)
+      .first<WorkflowRow>();
+    if (!row) throw new Error("Unable to create workflow.");
+    await this.logActivity("workflow", `${row.name} was created`, `Trigger: ${row.trigger}`);
+    return mapWorkflow(row);
+  }
+
+  async updateWorkflow(id: number, status: Workflow["status"]) {
+    const now = new Date().toISOString();
+    const row = await this.database.prepare("UPDATE workflows SET status = ?, updated_at = ? WHERE id = ? RETURNING *").bind(status, now, id).first<WorkflowRow>();
+    if (row) await this.logActivity("workflow", `${row.name} was ${status}`, `${row.entered.toLocaleString()} contacts entered this workflow`);
+    return row ? mapWorkflow(row) : null;
+  }
+
+  async deleteWorkflow(id: number) {
+    const row = await this.database.prepare("DELETE FROM workflows WHERE id = ? RETURNING *").bind(id).first<WorkflowRow>();
+    return row ? mapWorkflow(row) : null;
+  }
+
+  async updateSettings(input: SettingsInput) {
+    const columns: Record<string, string> = { workspaceName: "workspace_name", fromName: "from_name", fromEmail: "from_email", replyTo: "reply_to", timezone: "timezone", domain: "domain", publicKey: "public_key", emailTracking: "email_tracking", customerLanguage: "customer_language" };
+    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string]>;
+    if (!entries.length) {
+      const row = await this.database.prepare("SELECT * FROM workspace_settings WHERE id = 1").first<SettingsRow>();
+      return row ? mapSettings(row) : mapSettings(defaultSettings);
+    }
+    const row = await this.database.prepare(`UPDATE workspace_settings SET ${entries.map(([key]) => `${columns[key]} = ?`).join(", ")} WHERE id = 1 RETURNING *`).bind(...entries.map(([, value]) => value)).first<SettingsRow>();
+    return row ? mapSettings(row) : null;
+  }
+
+  async createSegment(input: SegmentInput) {
+    const rules = JSON.stringify(input.rules ?? []);
+    const row = await this.database.prepare("INSERT INTO segments (name, description, type, rules) VALUES (?, ?, ?, ?) RETURNING *")
+      .bind(input.name, input.description ?? "", input.type ?? "rules", rules)
+      .first<SegmentRow>();
+    if (!row) throw new Error("Unable to create segment.");
+    await this.logActivity("contact", `Segment “${row.name}” was created`, `${(input.rules ?? []).length} rule(s) · ${input.type ?? "rules"} based`);
+    return mapSegment(row);
+  }
+
+  async deleteSegment(id: number) {
+    const row = await this.database.prepare("DELETE FROM segments WHERE id = ? RETURNING *").bind(id).first<SegmentRow>();
+    return row ? mapSegment(row) : null;
+  }
+
+  async createApiKey(name: string) {
+    const key = randomKey("sk");
+    const row = await this.database.prepare("INSERT INTO api_keys (name, key) VALUES (?, ?) RETURNING *").bind(name, key).first<ApiKeyRow>();
+    if (!row) throw new Error("Unable to create API key.");
+    return { key, apiKey: mapApiKey(row) };
+  }
+
+  async revokeApiKey(id: number) {
+    const row = await this.database.prepare("DELETE FROM api_keys WHERE id = ? RETURNING id").bind(id).first<{ id: number }>();
+    return !!row;
+  }
+
+  async rollPublicKey() {
+    const next = randomKey("pk");
+    const row = await this.database.prepare("UPDATE workspace_settings SET public_key = ? WHERE id = 1 RETURNING public_key").bind(next).first<{ public_key: string | null }>();
+    return row?.public_key ?? next;
+  }
+
+  async inviteTeamMember(email: string, role: TeamMember["role"]) {
+    const local = email.split("@")[0].replace(/[._-]+/g, " ").trim();
+    const name = local.replace(/\b\w/g, (char) => char.toUpperCase()) || email;
+    const row = await this.database.prepare("INSERT INTO team_members (name, email, role, status) VALUES (?, ?, ?, 'invited') RETURNING *")
+      .bind(name, email.toLowerCase(), role)
+      .first<TeamMemberRow>();
+    if (!row) throw new Error("Unable to invite member.");
+    return mapTeamMember(row);
+  }
+
+  async updateTeamMemberRole(id: number, role: TeamMember["role"]) {
+    const row = await this.database.prepare("UPDATE team_members SET role = ? WHERE id = ? RETURNING *").bind(role, id).first<TeamMemberRow>();
+    return row ? mapTeamMember(row) : null;
+  }
+
+  async removeTeamMember(id: number) {
+    const target = await this.database.prepare("SELECT role FROM team_members WHERE id = ?").bind(id).first<{ role: string }>();
+    if (!target || target.role === "Owner") return false;
+    await this.database.prepare("DELETE FROM team_members WHERE id = ?").bind(id).run();
+    return true;
+  }
+
+  async createDomain(domain: string) {
+    const row = await this.database.prepare("INSERT INTO domains (domain, status) VALUES (?, 'pending') RETURNING *").bind(domain.toLowerCase()).first<DomainRow>();
+    if (!row) throw new Error("Unable to add domain.");
+    await this.logActivity("domain", `${row.domain} was added`, "Awaiting DNS verification");
+    return mapDomain(row);
+  }
+
+  async verifyDomain(id: number) {
+    const row = await this.database.prepare("UPDATE domains SET status = 'verified' WHERE id = ? RETURNING *").bind(id).first<DomainRow>();
+    return row ? mapDomain(row) : null;
+  }
+
+  async deleteDomain(id: number) {
+    const row = await this.database.prepare("DELETE FROM domains WHERE id = ? RETURNING id").bind(id).first<{ id: number }>();
+    return !!row;
+  }
+
+  async resetProjectData() {
+    await this.database.batch([
+      this.database.prepare("DELETE FROM campaigns"),
+      this.database.prepare("DELETE FROM contacts"),
+      this.database.prepare("DELETE FROM workflows"),
+      this.database.prepare("DELETE FROM templates"),
+      this.database.prepare("DELETE FROM segments"),
+      this.database.prepare("DELETE FROM activities"),
+      this.database.prepare("DELETE FROM daily_metrics"),
+    ]);
+  }
+
+  async deleteProject() {
+    await this.resetProjectData();
+    const next = randomKey("pk");
+    await this.database.batch([
+      this.database.prepare("DELETE FROM domains"),
+      this.database.prepare("DELETE FROM api_keys"),
+      this.database.prepare("DELETE FROM team_members WHERE role != 'Owner'"),
+      this.database.prepare("UPDATE workspace_settings SET workspace_name = 'DUMAH', from_name = 'Dumah', from_email = 'hello@dumah.email', reply_to = 'alex@dumah.email', domain = 'dumah.email', plan = 'Scale', monthly_limit = 250000, public_key = ? WHERE id = 1").bind(next),
+    ]);
+  }
+}
