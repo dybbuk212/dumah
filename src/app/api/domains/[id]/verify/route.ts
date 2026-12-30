@@ -17,7 +17,7 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
 
     const flow = await runDomainVerification(store, domain);
     if (!flow.ok) return NextResponse.json({ error: flow.error }, { status: flow.status });
-    return NextResponse.json({ ...flow.domain, detail: flow.detail });
+    return NextResponse.json({ ...flow.domain, detail: flow.detail, dnssec: flow.dnssec });
   } catch (error) {
     console.error("Failed to verify domain", error);
     return NextResponse.json({ error: "Unable to verify domain." }, { status: 500 });

@@ -137,6 +137,12 @@ export type Domain = {
   lastVerifiedAt: string | null;
 };
 
+export type DnssecGuidance = {
+  title: string;
+  steps: string[];
+  detail: string;
+};
+
 export type DnsRecord = {
   type: "TXT" | "CNAME" | "MX";
   name: string;

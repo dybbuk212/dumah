@@ -32,7 +32,7 @@
     ]
   },
   "vars": {
-    // Auth is on. If BOTH secrets below are missing, every page 401s.
+    // Sign-in off. Set to "true" (and add DUMAH_API_KEY + DUMAH_SESSION_SECRET) before real use.
     "DUMAH_REQUIRE_AUTH": "false"
   },
   "triggers": { "crons": ["0 3 * * *"] },

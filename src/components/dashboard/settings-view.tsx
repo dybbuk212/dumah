@@ -24,6 +24,7 @@ import { useState } from "react";
 import type { DashboardData, SettingsTab } from "@/lib/types";
 import { apiRequest } from "@/lib/client";
 import { Avatar, Modal, StatusPill, classNames, maskKey } from "@/components/ui";
+import type { DnsRecord, DnssecGuidance } from "@/lib/types";
 
 type Notify = (message: string, tone?: "success" | "error") => void;
 
@@ -70,6 +71,7 @@ export function SettingsView({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"Admin" | "Member" | "Viewer">("Member");
   const [newDomain, setNewDomain] = useState("");
+  const [dnssecById, setDnssecById] = useState<Record<number, DnssecGuidance>>({});
   const [relayOpen, setRelayOpen] = useState(false);
   const [relayName, setRelayName] = useState("");
   const [relayProvider, setRelayProvider] = useState<"ses" | "postmark" | "resend" | "powermta">("ses");
@@ -167,9 +169,11 @@ export function SettingsView({
   async function addDomain(event: React.FormEvent) {
     event.preventDefault();
     try {
-      const created = (await apiRequest("/api/domains", { method: "POST", body: JSON.stringify({ domain: newDomain }) })) as { detail?: string };
+      const created = (await apiRequest("/api/domains", { method: "POST", body: JSON.stringify({ domain: newDomain }) })) as { id: number; detail?: string; dnssec?: DnssecGuidance };
       await onRefresh();
       setNewDomain("");
+      const guidance = created.dnssec;
+      if (guidance) setDnssecById((current) => ({ ...current, [created.id]: guidance }));
       notify(created.detail ?? "Domain added.");
     } catch (error) {
       notify((error as Error).message, "error");
@@ -181,8 +185,10 @@ export function SettingsView({
   async function verifyDomain(id: number) {
     setVerifyingDomain(id);
     try {
-      const result = (await apiRequest(`/api/domains/${id}/verify`, { method: "POST" })) as { status: string; detail?: string };
+      const result = (await apiRequest(`/api/domains/${id}/verify`, { method: "POST" })) as { status: string; detail?: string; dnssec?: DnssecGuidance };
       await onRefresh();
+      const next = result.dnssec;
+      if (next) setDnssecById((current) => ({ ...current, [id]: next }));
       notify(result.detail ?? (result.status === "verified" ? "Domain verified." : "Still waiting for DNS."), result.status === "verified" ? "success" : "error");
     } catch (error) {
       notify((error as Error).message, "error");
@@ -253,6 +259,9 @@ export function SettingsView({
       notify((error as Error).message, "error");
     }
   }
+
+  const recordLabel = (record: DnsRecord) =>
+    record.purpose === "SPF" ? "SPF" : record.purpose === "DKIM" ? "DKIM" : record.purpose === "DMARC" ? "DMARC" : record.purpose === "RETURN_PATH" ? "Return path" : "Other";
 
   function exportData(kind: "contacts" | "campaigns" | "json") {
     if (kind === "json") {

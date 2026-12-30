@@ -19,7 +19,8 @@ export async function POST(request: Request) {
     const created = await store.createDomain(domain);
     // Ask the provider for the DNS records right away. A failure here must not lose the domain.
     const flow = await runDomainVerification(store, created);
-    return NextResponse.json({ ...(flow.ok ? flow.domain : created), detail: flow.ok ? flow.detail : flow.error }, { status: 201 });
+    const record = flow.ok ? flow.domain : created;
+    return NextResponse.json({ ...record, detail: flow.ok ? flow.detail : flow.error, dnssec: flow.dnssec }, { status: 201 });
   } catch (error) {
     if (isUniqueViolation(error)) return NextResponse.json({ error: "This domain is already added." }, { status: 409 });
     console.error("Failed to add domain", error);
