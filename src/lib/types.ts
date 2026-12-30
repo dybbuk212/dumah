@@ -80,6 +80,8 @@ export type WorkspaceSettings = {
   publicKey: string | null;
   emailTracking: string;
   customerLanguage: string;
+  defaultRelayId: number | null;
+  routing: RelayRoutingRule[];
 };
 
 export type SegmentRule = {
@@ -122,6 +124,8 @@ export type Domain = {
   domain: string;
   status: "pending" | "verified";
   createdAt: string;
+  defaultRelayId: number | null;
+  dkimSelector: string | null;
 };
 
 export type DashboardData = {
@@ -136,6 +140,13 @@ export type DashboardData = {
   apiKeys: ApiKey[];
   teamMembers: TeamMember[];
   domains: Domain[];
+  relays: RelayConfig[];
+  suppressions: Suppression[];
+  suppressionCounts: {
+    hardBounce: number;
+    complaint: number;
+    sharmotaInvalid: number;
+  };
 };
 
 export type DashboardView =
@@ -151,3 +162,98 @@ export type DashboardView =
   | "settings";
 
 export type SettingsTab = "general" | "team" | "security" | "billing" | "domains" | "smtp" | "data";
+
+// ============================================================
+// Relay / transport
+// ============================================================
+export type RelayProvider = "ses" | "postmark" | "resend" | "powermta";
+export type RelayTransport = "http" | "smtp-bridge";
+export type RelayRoutingRule = {
+  recipientDomains: string[];
+  provider: RelayProvider;
+  relayId?: number;
+};
+export type RelayConfig = {
+  id: number;
+  name: string;
+  provider: RelayProvider;
+  transport: RelayTransport;
+  endpoint: string;
+  region: string | null;
+  poolName: string | null;
+  authSecretRef: string;
+  secretRef: string | null;
+  maxMessagesPerSecond: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+export type RelayInput = Omit<RelayConfig, "id" | "createdAt" | "updatedAt">;
+
+// ============================================================
+// Suppressions
+// ============================================================
+export type SuppressionReason =
+  | "hard_bounce"
+  | "complaint"
+  | "unsubscribe"
+  | "sharmota_invalid"
+  | "sharmota_role"
+  | "manual";
+export type Suppression = {
+  id: number;
+  email: string;
+  reason: SuppressionReason;
+  source: string;
+  detail: string;
+  expiresAt: string | null;
+  createdAt: string;
+};
+export type SuppressionInput = Pick<Suppression, "email" | "reason" | "source" | "detail"> & {
+  expiresAt?: string | null;
+};
+
+// ============================================================
+// Send jobs / send log
+// ============================================================
+export type SendJobStatus = "queued" | "sending" | "sent" | "partial" | "failed" | "cancelled";
+export type SendJob = {
+  id: number;
+  campaignId: number;
+  workspaceId: number;
+  status: SendJobStatus;
+  total: number;
+  enqueued: number;
+  sent: number;
+  failed: number;
+  suppressed: number;
+  skipped: number;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+export type SendLogStatus = "pending" | "sent" | "failed" | "suppressed" | "skipped";
+export type SendLog = {
+  id: number;
+  campaignId: number;
+  contactId: number;
+  jobId: number;
+  email: string;
+  relayId: number | null;
+  provider: string | null;
+  messageId: string | null;
+  status: SendLogStatus;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+export type SendQueueMessage = {
+  v: 1;
+  campaignId: number;
+  contactId: number;
+  jobId: number;
+  workspaceId: number;
+  enqueuedAt: number;
+  idempotencyKey: string;
+};

@@ -19,7 +19,8 @@ export default function LoginPage() {
     }).catch(() => null);
 
     if (response?.ok) {
-      window.location.assign("/");
+      const next = new URLSearchParams(window.location.search).get("next");
+      window.location.assign(next && next.startsWith("/") ? next : "/");
       return;
     }
     const payload = await response?.json().catch(() => null);
@@ -36,7 +37,7 @@ export default function LoginPage() {
         </span>
         <h1 style={{ fontSize: 16, fontWeight: 650 }}>Sign in</h1>
         <label className="field">
-          Admin password
+          Workspace API key
           <input className="input" type="password" autoFocus required autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
         </label>
         {error && <p role="alert" style={{ color: "#ff8f8f", fontSize: 12 }}>{error}</p>}

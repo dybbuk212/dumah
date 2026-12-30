@@ -1,3 +1,4 @@
+import { duplicateError } from "@/lib/http";
 import type { D1Database } from "@cloudflare/workers-types";
 import type {
   Activity,
@@ -14,6 +15,14 @@ import type {
   TeamMember,
   Workflow,
   WorkspaceSettings,
+  RelayConfig,
+  RelayRoutingRule,
+  RelayInput,
+  Suppression,
+  SuppressionInput,
+  SendJob,
+  SendLog,
+  SendLogStatus,
 } from "@/lib/types";
 import { maskSecret, storedSecret } from "@/lib/secrets";
 import type {
@@ -23,6 +32,10 @@ import type {
   SettingsInput,
   WorkflowInput,
   WorkspaceStore,
+  SendJobInput,
+  SendJobPatch,
+  SendLogClaim,
+  SendLogComplete,
 } from "@/lib/storage/types";
 
 type CampaignRow = { id: number; name: string; subject: string; status: string; audience: string; recipients: number; delivered: number; opens: number; clicks: number; content: string; sent_at: string | null; created_at: string; updated_at: string };
@@ -31,11 +44,15 @@ type WorkflowRow = { id: number; name: string; description: string; trigger: str
 type TemplateRow = { id: number; name: string; category: string; subject: string; content: string; accent: string; updated_at: string };
 type ActivityRow = { id: number; type: string; title: string; detail: string; created_at: string };
 type MetricRow = { id: number; day: string; delivered: number; opens: number; clicks: number; contacts: number; unsubscribes: number };
-type SettingsRow = { id: number; workspace_name: string; from_name: string; from_email: string; reply_to: string; timezone: string; domain: string; plan: string; monthly_limit: number; public_key: string | null; email_tracking: string; customer_language: string };
+type SettingsRow = { id: number; workspace_name: string; from_name: string; from_email: string; reply_to: string; timezone: string; domain: string; plan: string; monthly_limit: number; public_key: string | null; email_tracking: string; customer_language: string; default_relay_id: number | null; routing: string };
 type SegmentRow = { id: number; name: string; description: string; type: string; rules: string; created_at: string };
 type ApiKeyRow = { id: number; name: string; key: string; access: string; scope: string; last_used_at: string | null; expires_at: string | null; created_at: string };
 type TeamMemberRow = { id: number; name: string; email: string; role: string; status: string; created_at: string };
-type DomainRow = { id: number; domain: string; status: string; created_at: string };
+type DomainRow = { id: number; domain: string; status: string; created_at: string; default_relay_id: number | null; dkim_selector: string | null };
+type RelayRow = { id: number; name: string; provider: string; transport: string; endpoint: string; region: string | null; pool_name: string | null; auth_secret_ref: string; secret_ref: string | null; max_messages_per_second: number; enabled: number; created_at: string; updated_at: string };
+type SuppressionRow = { id: number; email: string; reason: string; source: string; detail: string; expires_at: string | null; created_at: string };
+type SendJobRow = { id: number; campaign_id: number; workspace_id: number; status: string; total: number; enqueued: number; sent: number; failed: number; suppressed: number; skipped: number; started_at: string | null; completed_at: string | null; created_at: string; updated_at: string };
+type SendLogRow = { id: number; campaign_id: number; contact_id: number; job_id: number; email: string; relay_id: number | null; provider: string | null; message_id: string | null; status: string; error: string | null; created_at: string; updated_at: string };
 
 const mapCampaign = (row: CampaignRow): Campaign => ({ id: row.id, name: row.name, subject: row.subject, status: row.status as CampaignStatus, audience: row.audience, recipients: row.recipients, delivered: row.delivered, opens: row.opens, clicks: row.clicks, content: row.content, sentAt: row.sent_at, createdAt: row.created_at, updatedAt: row.updated_at });
 const mapContact = (row: ContactRow): Contact => ({ id: row.id, email: row.email, firstName: row.first_name, lastName: row.last_name, status: row.status as Contact["status"], segment: row.segment, createdAt: row.created_at, lastActiveAt: row.last_active_at });
@@ -52,8 +69,16 @@ const parseRules = (raw: string): SegmentRule[] => {
 const mapSegment = (row: SegmentRow): Segment => ({ id: row.id, name: row.name, description: row.description, type: row.type as Segment["type"], rules: parseRules(row.rules), createdAt: row.created_at });
 const mapApiKey = (row: ApiKeyRow): ApiKey => ({ id: row.id, name: row.name, key: maskSecret(row.key), access: row.access, scope: row.scope, lastUsedAt: row.last_used_at, expiresAt: row.expires_at, createdAt: row.created_at });
 const mapTeamMember = (row: TeamMemberRow): TeamMember => ({ id: row.id, name: row.name, email: row.email, role: row.role as TeamMember["role"], status: row.status as TeamMember["status"], createdAt: row.created_at });
-const mapDomain = (row: DomainRow): Domain => ({ id: row.id, domain: row.domain, status: row.status as Domain["status"], createdAt: row.created_at });
-const mapSettings = (row: SettingsRow): WorkspaceSettings => ({ id: row.id, workspaceName: row.workspace_name, fromName: row.from_name, fromEmail: row.from_email, replyTo: row.reply_to, timezone: row.timezone, domain: row.domain, plan: row.plan, monthlyLimit: row.monthly_limit, publicKey: row.public_key, emailTracking: row.email_tracking ?? "enabled", customerLanguage: row.customer_language ?? "English (US)" });
+const mapDomain = (row: DomainRow): Domain => ({ id: row.id, domain: row.domain, status: row.status as Domain["status"], createdAt: row.created_at, defaultRelayId: row.default_relay_id ?? null, dkimSelector: row.dkim_selector ?? null });
+const parseRouting = (raw: unknown): RelayRoutingRule[] => {
+  if (Array.isArray(raw)) return raw as RelayRoutingRule[];
+  try { return JSON.parse(String(raw ?? "[]")) as RelayRoutingRule[]; } catch { return []; }
+};
+const mapRelay = (row: RelayRow): RelayConfig => ({ id: row.id, name: row.name, provider: row.provider as RelayConfig["provider"], transport: row.transport as RelayConfig["transport"], endpoint: row.endpoint, region: row.region, poolName: row.pool_name, authSecretRef: row.auth_secret_ref, secretRef: row.secret_ref, maxMessagesPerSecond: row.max_messages_per_second, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at });
+const mapSuppression = (row: SuppressionRow): Suppression => ({ id: row.id, email: row.email, reason: row.reason as Suppression["reason"], source: row.source, detail: row.detail, expiresAt: row.expires_at, createdAt: row.created_at });
+const mapSendJob = (row: SendJobRow): SendJob => ({ id: row.id, campaignId: row.campaign_id, workspaceId: row.workspace_id, status: row.status as SendJob["status"], total: row.total, enqueued: row.enqueued, sent: row.sent, failed: row.failed, suppressed: row.suppressed, skipped: row.skipped, startedAt: row.started_at, completedAt: row.completed_at, createdAt: row.created_at, updatedAt: row.updated_at });
+const mapSendLog = (row: SendLogRow): SendLog => ({ id: row.id, campaignId: row.campaign_id, contactId: row.contact_id, jobId: row.job_id, email: row.email, relayId: row.relay_id, provider: row.provider, messageId: row.message_id, status: row.status as SendLogStatus, error: row.error, createdAt: row.created_at, updatedAt: row.updated_at });
+const mapSettings = (row: SettingsRow): WorkspaceSettings => ({ id: row.id, workspaceName: row.workspace_name, fromName: row.from_name, fromEmail: row.from_email, replyTo: row.reply_to, timezone: row.timezone, domain: row.domain, plan: row.plan, monthlyLimit: row.monthly_limit, publicKey: row.public_key, emailTracking: row.email_tracking ?? "enabled", customerLanguage: row.customer_language ?? "English (US)", defaultRelayId: row.default_relay_id ?? null, routing: parseRouting(row.routing) });
 
 const defaultSettings: SettingsRow = {
   id: 1,
@@ -68,6 +93,8 @@ const defaultSettings: SettingsRow = {
   public_key: null,
   email_tracking: "enabled",
   customer_language: "English (US)",
+  default_relay_id: null,
+  routing: "[]",
 };
 
 const randomHex = (bytes: number) => {
@@ -85,7 +112,7 @@ export class D1Store implements WorkspaceStore {
   }
 
   async getDashboardData(): Promise<DashboardData> {
-    const [campaigns, contacts, workflows, templates, activities, metrics, settings, segments, apiKeys, teamMembers, domains] = await Promise.all([
+    const [campaigns, contacts, workflows, templates, activities, metrics, settings, segments, apiKeys, teamMembers, domains, relays, suppressions, suppressionCountRows] = await Promise.all([
       this.database.prepare("SELECT * FROM campaigns ORDER BY updated_at DESC").all<CampaignRow>(),
       this.database.prepare("SELECT * FROM contacts ORDER BY created_at DESC").all<ContactRow>(),
       this.database.prepare("SELECT * FROM workflows ORDER BY updated_at DESC").all<WorkflowRow>(),
@@ -97,6 +124,9 @@ export class D1Store implements WorkspaceStore {
       this.database.prepare("SELECT * FROM api_keys ORDER BY created_at ASC").all<ApiKeyRow>(),
       this.database.prepare("SELECT * FROM team_members ORDER BY created_at ASC").all<TeamMemberRow>(),
       this.database.prepare("SELECT * FROM domains ORDER BY created_at ASC").all<DomainRow>(),
+      this.database.prepare("SELECT * FROM relays ORDER BY id").all<RelayRow>(),
+      this.database.prepare("SELECT * FROM suppressions ORDER BY created_at DESC").all<SuppressionRow>(),
+      this.database.prepare("SELECT reason, COUNT(*) AS n FROM suppressions GROUP BY reason").all<{ reason: string; n: number }>(),
     ]);
 
     return {
@@ -111,6 +141,13 @@ export class D1Store implements WorkspaceStore {
       apiKeys: apiKeys.results.map(mapApiKey),
       teamMembers: teamMembers.results.map(mapTeamMember),
       domains: domains.results.map(mapDomain),
+      relays: relays.results.map(mapRelay),
+      suppressions: suppressions.results.map(mapSuppression),
+      suppressionCounts: {
+        hardBounce: Number(suppressionCountRows.results.find((r) => r.reason === "hard_bounce")?.n ?? 0),
+        complaint: Number(suppressionCountRows.results.find((r) => r.reason === "complaint")?.n ?? 0),
+        sharmotaInvalid: Number(suppressionCountRows.results.filter((r) => r.reason === "sharmota_invalid" || r.reason === "sharmota_role").reduce((sum, r) => sum + Number(r.n), 0)),
+      },
     };
   }
 
@@ -134,7 +171,7 @@ export class D1Store implements WorkspaceStore {
   }
 
   async updateCampaign(id: number, input: Partial<CampaignInput>) {
-    const columns: Record<string, string> = { name: "name", subject: "subject", audience: "audience", content: "content", status: "status", recipients: "recipients", delivered: "delivered" };
+    const columns: Record<string, string> = { name: "name", subject: "subject", audience: "audience", content: "content", status: "status", recipients: "recipients", delivered: "delivered", sentAt: "sent_at" };
     const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string | number]>;
     const now = new Date().toISOString();
     if (!entries.length) {
@@ -199,10 +236,12 @@ export class D1Store implements WorkspaceStore {
     const columns: Record<string, string> = { name: "name", description: "description", trigger: "trigger", status: "status" };
     const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string]>;
     const now = new Date().toISOString();
-    const assignments = entries.length ? `${entries.map(([key]) => `${columns[key]} = ?`).join(", ")}, ` : "";
-    const binds = entries.map(([, value]) => value);
-    const row = await this.database.prepare(`UPDATE workflows SET ${assignments}updated_at = ? WHERE id = ? RETURNING *`).bind(...binds, now, id).first<WorkflowRow>();
-    if (row && input.status) await this.logActivity("workflow", `${row.name} was ${input.status}`, `${row.entered.toLocaleString()} contacts entered this workflow`);
+    if (!entries.length) {
+      const row = await this.database.prepare("SELECT * FROM workflows WHERE id = ?").bind(id).first<WorkflowRow>();
+      return row ? mapWorkflow(row) : null;
+    }
+    const row = await this.database.prepare(`UPDATE workflows SET ${entries.map(([key]) => `${columns[key]} = ?`).join(", ")}, updated_at = ? WHERE id = ? RETURNING *`).bind(...entries.map(([, value]) => value), now, id).first<WorkflowRow>();
+    if (row && input.status !== undefined) await this.logActivity("workflow", `${row.name} was ${input.status}`, `${row.entered.toLocaleString()} contacts entered this workflow`);
     return row ? mapWorkflow(row) : null;
   }
 
@@ -256,6 +295,8 @@ export class D1Store implements WorkspaceStore {
   }
 
   async inviteTeamMember(email: string, role: TeamMember["role"]) {
+    const existing = await this.database.prepare("SELECT id FROM team_members WHERE email = ?").bind(email.toLowerCase()).first();
+    if (existing) throw duplicateError("team member exists");
     const local = email.split("@")[0].replace(/[._-]+/g, " ").trim();
     const name = local.replace(/\b\w/g, (char) => char.toUpperCase()) || email;
     const row = await this.database.prepare("INSERT INTO team_members (name, email, role, status) VALUES (?, ?, ?, 'invited') RETURNING *")
@@ -315,5 +356,172 @@ export class D1Store implements WorkspaceStore {
       this.database.prepare("DELETE FROM team_members WHERE role != 'Owner'"),
       this.database.prepare("UPDATE workspace_settings SET workspace_name = 'DUMAH', from_name = 'Dumah', from_email = '', reply_to = '', domain = '', plan = 'Scale', monthly_limit = 250000, public_key = ? WHERE id = 1").bind(next),
     ]);
+  }
+
+  // ---------------- Relays ----------------
+  async listRelays(): Promise<RelayConfig[]> {
+    const { results } = await this.database.prepare("SELECT * FROM relays ORDER BY id").all<RelayRow>();
+    return results.map(mapRelay);
+  }
+
+  async createRelay(input: RelayInput): Promise<RelayConfig> {
+    const row = await this.database.prepare(
+      `INSERT INTO relays (name, provider, transport, endpoint, region, pool_name, auth_secret_ref, secret_ref, max_messages_per_second, enabled)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+    ).bind(
+      input.name, input.provider, input.transport, input.endpoint, input.region, input.poolName,
+      input.authSecretRef, input.secretRef, input.maxMessagesPerSecond, input.enabled ? 1 : 0,
+    ).first<RelayRow>();
+    if (!row) throw new Error("Unable to create relay.");
+    return mapRelay(row);
+  }
+
+  async updateRelay(id: number, input: Partial<RelayInput>): Promise<RelayConfig | null> {
+    const columns: Record<string, string> = {
+      name: "name", provider: "provider", transport: "transport", endpoint: "endpoint",
+      region: "region", poolName: "pool_name", authSecretRef: "auth_secret_ref",
+      secretRef: "secret_ref", maxMessagesPerSecond: "max_messages_per_second",
+    };
+    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string | number | null]>;
+    const assignments = entries.map(([key]) => `${columns[key]} = ?`);
+    const values: Array<string | number | null> = entries.map(([, value]) => value);
+    if (input.enabled !== undefined) {
+      assignments.push("enabled = ?");
+      values.push(input.enabled ? 1 : 0);
+    }
+    if (!assignments.length) {
+      const row = await this.database.prepare("SELECT * FROM relays WHERE id = ?").bind(id).first<RelayRow>();
+      return row ? mapRelay(row) : null;
+    }
+    const row = await this.database.prepare(`UPDATE relays SET ${assignments.join(", ")}, updated_at = datetime('now') WHERE id = ? RETURNING *`)
+      .bind(...values, id).first<RelayRow>();
+    return row ? mapRelay(row) : null;
+  }
+
+  async deleteRelay(id: number): Promise<boolean> {
+    const row = await this.database.prepare("DELETE FROM relays WHERE id = ? RETURNING id").bind(id).first<{ id: number }>();
+    return !!row;
+  }
+
+  // ---------------- Suppressions ----------------
+  async listSuppressions(): Promise<Suppression[]> {
+    const { results } = await this.database.prepare("SELECT * FROM suppressions ORDER BY created_at DESC").all<SuppressionRow>();
+    return results.map(mapSuppression);
+  }
+
+  async suppress(input: SuppressionInput): Promise<boolean> {
+    const row = await this.database.prepare(
+      "INSERT OR IGNORE INTO suppressions (email, reason, source, detail, expires_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
+    ).bind(input.email.toLowerCase(), input.reason, input.source, input.detail, input.expiresAt ?? null).first<{ id: number }>();
+    return !!row;
+  }
+
+  async unsuppress(email: string): Promise<boolean> {
+    const row = await this.database.prepare("DELETE FROM suppressions WHERE email = ? RETURNING id").bind(email.toLowerCase()).first<{ id: number }>();
+    return !!row;
+  }
+
+  async filterSuppressed(emails: string[]): Promise<string[]> {
+    if (emails.length === 0) return [];
+    const lower = emails.map((email) => email.toLowerCase());
+    const placeholders = lower.map(() => "?").join(",");
+    const { results } = await this.database.prepare(
+      `SELECT email FROM suppressions WHERE email IN (${placeholders}) AND (expires_at IS NULL OR expires_at > datetime('now'))`,
+    ).bind(...lower).all<{ email: string }>();
+    return results.map((row) => row.email);
+  }
+
+  // ---------------- Send jobs ----------------
+  async createSendJob(input: SendJobInput): Promise<SendJob> {
+    const row = await this.database.prepare(
+      "INSERT INTO send_jobs (campaign_id, workspace_id, total, status) VALUES (?, ?, ?, 'queued') RETURNING *",
+    ).bind(input.campaignId, input.workspaceId, input.total).first<SendJobRow>();
+    if (!row) throw new Error("Unable to create send job.");
+    return mapSendJob(row);
+  }
+
+  async updateSendJob(id: number, patch: SendJobPatch): Promise<SendJob | null> {
+    const columns: Record<string, string> = {
+      status: "status", enqueued: "enqueued", sent: "sent", failed: "failed",
+      suppressed: "suppressed", skipped: "skipped", startedAt: "started_at", completedAt: "completed_at",
+    };
+    const entries = Object.entries(patch).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string | number | null]>;
+    if (!entries.length) return this.getSendJob(id);
+    const row = await this.database.prepare(`UPDATE send_jobs SET ${entries.map(([key]) => `${columns[key]} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ? RETURNING *`)
+      .bind(...entries.map(([, value]) => value), id).first<SendJobRow>();
+    return row ? mapSendJob(row) : null;
+  }
+
+  async getSendJob(id: number): Promise<SendJob | null> {
+    const row = await this.database.prepare("SELECT * FROM send_jobs WHERE id = ?").bind(id).first<SendJobRow>();
+    return row ? mapSendJob(row) : null;
+  }
+
+  async getLatestSendJobForCampaign(campaignId: number): Promise<SendJob | null> {
+    const row = await this.database.prepare("SELECT * FROM send_jobs WHERE campaign_id = ? ORDER BY id DESC LIMIT 1").bind(campaignId).first<SendJobRow>();
+    return row ? mapSendJob(row) : null;
+  }
+
+  // ---------------- Send log ----------------
+  async claimSendLog(input: SendLogClaim): Promise<boolean> {
+    const row = await this.database.prepare(
+      "INSERT OR IGNORE INTO send_log (campaign_id, contact_id, job_id, email, status) VALUES (?, ?, ?, ?, 'pending') RETURNING id",
+    ).bind(input.campaignId, input.contactId, input.jobId, input.email).first<{ id: number }>();
+    return !!row;
+  }
+
+  async getSendLog(campaignId: number, contactId: number, jobId: number): Promise<SendLog | null> {
+    const row = await this.database.prepare("SELECT * FROM send_log WHERE campaign_id = ? AND contact_id = ? AND job_id = ?")
+      .bind(campaignId, contactId, jobId).first<SendLogRow>();
+    return row ? mapSendLog(row) : null;
+  }
+
+  async completeSendLog(input: SendLogComplete): Promise<void> {
+    await this.database.prepare(
+      `UPDATE send_log SET status = ?, message_id = ?, relay_id = ?, provider = ?, error = ?, updated_at = datetime('now')
+       WHERE campaign_id = ? AND contact_id = ? AND job_id = ?`,
+    ).bind(
+      input.status, input.messageId ?? null, input.relayId ?? null, input.provider ?? null,
+      input.error ? input.error.slice(0, 1000) : null, input.campaignId, input.contactId, input.jobId,
+    ).run();
+  }
+
+  async insertSendLog(input: SendLogComplete): Promise<void> {
+    await this.database.prepare(
+      `INSERT OR IGNORE INTO send_log (campaign_id, contact_id, job_id, email, status, message_id, relay_id, provider, error)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).bind(
+      input.campaignId, input.contactId, input.jobId, input.email, input.status,
+      input.messageId ?? null, input.relayId ?? null, input.provider ?? null,
+      input.error ? input.error.slice(0, 1000) : null,
+    ).run();
+  }
+
+  async countSendLogByStatus(jobId: number): Promise<Record<SendLogStatus, number>> {
+    const { results } = await this.database.prepare("SELECT status, COUNT(*) AS n FROM send_log WHERE job_id = ? GROUP BY status").bind(jobId).all<{ status: string; n: number }>();
+    const out: Record<SendLogStatus, number> = { pending: 0, sent: 0, failed: 0, suppressed: 0, skipped: 0 };
+    for (const row of results) out[row.status as SendLogStatus] = Number(row.n);
+    return out;
+  }
+
+  // ---------------- Targeted reads ----------------
+  async getCampaign(id: number): Promise<Campaign | null> {
+    const row = await this.database.prepare("SELECT * FROM campaigns WHERE id = ?").bind(id).first<CampaignRow>();
+    return row ? mapCampaign(row) : null;
+  }
+
+  async getContact(id: number): Promise<Contact | null> {
+    const row = await this.database.prepare("SELECT * FROM contacts WHERE id = ?").bind(id).first<ContactRow>();
+    return row ? mapContact(row) : null;
+  }
+
+  async getSettings(): Promise<WorkspaceSettings> {
+    const row = await this.database.prepare("SELECT * FROM workspace_settings WHERE id = 1").first<SettingsRow>();
+    return mapSettings(row ?? defaultSettings);
+  }
+
+  async getVerifiedDomain(): Promise<Domain | null> {
+    const row = await this.database.prepare("SELECT * FROM domains WHERE status = 'verified' LIMIT 1").first<DomainRow>();
+    return row ? mapDomain(row) : null;
   }
 }

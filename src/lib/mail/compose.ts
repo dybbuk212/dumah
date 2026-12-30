@@ -1,0 +1,85 @@
+import type { Campaign, Contact, Domain, WorkspaceSettings } from "@/lib/types";
+import { convert } from "html-to-text";
+import MailComposer from "nodemailer/lib/mail-composer";
+import { buildVerpReturnPath, buildUnsubscribeUrl, buildUnsubscribeMailto } from "./verp";
+
+export type LogicalMessage = {
+  fromName: string;
+  fromAddress: string;
+  replyTo: string;
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  headers: Record<string, string>;
+  envelopeFrom: string;
+  envelopeTo: string;
+  meta: { messageId: string; feedbackId: string; unsubscribeUrl: string; verpReturnPath: string };
+};
+
+export type ComposeInput = {
+  campaign: Campaign;
+  contact: Contact;
+  settings: WorkspaceSettings;
+  domain: Domain;
+  workspaceId: string;
+  unsubscribeToken: string;
+  baseUrl?: string;
+};
+
+export async function composeLogical(input: ComposeInput): Promise<LogicalMessage> {
+  const { campaign, contact, settings, domain, workspaceId, unsubscribeToken } = input;
+  const sendingDomain = domain.domain;
+  const baseUrl = input.baseUrl || process.env.APP_BASE_URL || "https://app.dumah.io";
+  const fromName = settings.fromName || "Dumah";
+  const fromAddress = settings.fromEmail || `noreply@${sendingDomain}`;
+  const replyTo = settings.replyTo || `hello@${sendingDomain}`;
+  const unsubscribeUrl = buildUnsubscribeUrl(baseUrl, unsubscribeToken);
+  const unsubscribeMailto = buildUnsubscribeMailto(sendingDomain, unsubscribeToken);
+  const verpReturnPath = buildVerpReturnPath(campaign.id, contact.email, sendingDomain);
+  const messageId = `<${campaign.id}.${contact.id}.${Date.now()}@${sendingDomain}>`;
+  const feedbackId = `${campaign.id}:${campaign.audience ?? "all"}:marketing:${workspaceId}`;
+  const html = campaign.content;
+  if (!html) throw new Error(`Campaign ${campaign.id} has no HTML content`);
+  const text = convert(html, {
+    wordwrap: 76,
+    selectors: [
+      { selector: "a", options: { hideLinkHrefIfSameAsText: true } },
+      { selector: "img", format: "skip" },
+    ],
+  });
+  return {
+    fromName,
+    fromAddress,
+    replyTo,
+    to: contact.email,
+    subject: campaign.subject || campaign.name,
+    text,
+    html,
+    headers: {
+      "Message-ID": messageId,
+      "Feedback-ID": feedbackId,
+      "List-Unsubscribe": `<${unsubscribeUrl}>, <${unsubscribeMailto}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+    envelopeFrom: verpReturnPath,
+    envelopeTo: contact.email,
+    meta: { messageId, feedbackId, unsubscribeUrl, verpReturnPath },
+  };
+}
+
+export async function composeMimeBytes(msg: LogicalMessage): Promise<Buffer> {
+  const composer = new MailComposer({
+    envelope: { from: msg.envelopeFrom, to: msg.envelopeTo },
+    from: `"${msg.fromName.replace(/"/g, '\\"')}" <${msg.fromAddress}>`,
+    to: msg.to,
+    replyTo: msg.replyTo,
+    subject: msg.subject,
+    text: msg.text,
+    html: msg.html,
+    textEncoding: "quoted-printable",
+    encoding: "utf-8",
+    headers: msg.headers,
+  });
+  return composer.compile().build();
+}

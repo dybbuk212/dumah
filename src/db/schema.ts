@@ -1,4 +1,5 @@
 import {
+  boolean,
   date,
   integer,
   pgTable,
@@ -89,6 +90,8 @@ export const workspaceSettings = pgTable("workspace_settings", {
   domain: text("domain").notNull().default("dumah.email"),
   plan: text("plan").notNull().default("Scale"),
   monthlyLimit: integer("monthly_limit").notNull().default(250000),
+  defaultRelayId: integer("default_relay_id"),
+  routing: text("routing").notNull().default("[]"),
   publicKey: text("public_key"),
   emailTracking: text("email_tracking").notNull().default("enabled"),
   customerLanguage: text("customer_language").notNull().default("English (US)"),
@@ -128,10 +131,71 @@ export const domains = pgTable("domains", {
   domain: text("domain").notNull().unique(),
   status: text("status").notNull().default("pending"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+  defaultRelayId: integer("default_relay_id"),
+  dkimSelector: text("dkim_selector"),
+});
+
+export const relays = pgTable("relays", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  provider: text("provider").notNull(),
+  transport: text("transport").notNull(),
+  endpoint: text("endpoint").notNull().default(""),
+  region: text("region"),
+  poolName: text("pool_name"),
+  authSecretRef: text("auth_secret_ref").notNull(),
+  secretRef: text("secret_ref"),
+  maxMessagesPerSecond: integer("max_messages_per_second").notNull().default(0),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const suppressions = pgTable("suppressions", {
+  id: serial("id").primaryKey(),
+  email: text("email").notNull().unique(),
+  reason: text("reason").notNull(),
+  source: text("source").notNull(),
+  detail: text("detail").notNull().default(""),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const sendJobs = pgTable("send_jobs", {
+  id: serial("id").primaryKey(),
+  campaignId: integer("campaign_id").notNull(),
+  workspaceId: integer("workspace_id").notNull(),
+  status: text("status").notNull().default("queued"),
+  total: integer("total").notNull(),
+  enqueued: integer("enqueued").notNull().default(0),
+  sent: integer("sent").notNull().default(0),
+  failed: integer("failed").notNull().default(0),
+  suppressed: integer("suppressed").notNull().default(0),
+  skipped: integer("skipped").notNull().default(0),
+  startedAt: timestamp("started_at"),
+  completedAt: timestamp("completed_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const sendLog = pgTable("send_log", {
+  id: serial("id").primaryKey(),
+  campaignId: integer("campaign_id").notNull(),
+  contactId: integer("contact_id").notNull(),
+  jobId: integer("job_id").notNull(),
+  email: text("email").notNull(),
+  relayId: integer("relay_id"),
+  provider: text("provider"),
+  messageId: text("message_id"),
+  status: text("status").notNull(),
+  error: text("error"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
 export const schema = {
   campaigns, contacts, workflows, templates, activities, dailyMetrics, workspaceSettings, segments, apiKeys, teamMembers, domains,
+  relays, suppressions, sendJobs, sendLog,
 };
 
 export type Campaign = typeof campaigns.$inferSelect;

@@ -1,3 +1,16 @@
-# Local Cloudflare preview (D1). Copy to .dev.vars. Never commit the real file.
-DUMAH_ADMIN_PASSWORD=change-me-to-a-long-password
-DUMAH_SESSION_SECRET=paste-output-of-openssl-rand-base64-48
+DUMAH_REQUIRE_AUTH=false
+DUMAH_API_KEY=dev-key-not-secret
+DUMAH_SESSION_SECRET=dev-session-secret-change-me-0123456789
+UNSUB_SECRET=dev-unsub-secret
+APP_BASE_URL=http://localhost:8787
+SHARMOTA_API_URL=
+SHARMOTA_TOKEN=
+SHARMOTA_MODE=A
+SES_ACCESS_KEY_ID=
+SES_SECRET_ACCESS_KEY=
+POSTMARK_SERVER_TOKEN=
+POSTMARK_WEBHOOK_SECRET=
+RESEND_API_KEY=
+RESEND_WEBHOOK_SECRET=
+PMTA_BRIDGE_TOKEN=
+RSPAMD_URL=

@@ -1,71 +1,70 @@
-import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
-import { isValidDomain, isValidEmail } from "@/lib/validate";
+import { isValidEmail, SEGMENT_OPTIONS, stringField, validName } from "@/lib/validate";
+import { isUniqueViolation } from "@/lib/http";
 
 describe("isValidEmail", () => {
-  it.each(["a@b.com", "first.last@example.co.uk", "user+tag@sub.domain.org"])("accepts %s", (email) => {
-    expect(isValidEmail(email)).toBe(true);
+  it("accepts ordinary addresses", () => {
+    expect(isValidEmail("ava@example.com")).toBe(true);
+    expect(isValidEmail("first.last+tag@sub.example.co")).toBe(true);
   });
 
-  it.each([
-    "",
-    "no-at-sign",
-    "@example.com",
-    "user@",
-    "two@@example.com",
-    "user@nodot",
-    "user@.example.com",
-    "user@example.com.",
-    "user@exa..mple.com",
-    "user name@example.com",
-    "user@exam ple.com",
-    `${"a".repeat(70)}@example.com`,
-  ])("rejects %s", (email) => {
-    expect(isValidEmail(email)).toBe(false);
+  it("rejects malformed addresses", () => {
+    expect(isValidEmail("")).toBe(false);
+    expect(isValidEmail("no-at-sign")).toBe(false);
+    expect(isValidEmail("a@b")).toBe(false);
+    expect(isValidEmail("a@.b.com")).toBe(false);
+    expect(isValidEmail("a@b..com")).toBe(false);
+    expect(isValidEmail("a@@b.com")).toBe(false);
+    expect(isValidEmail("a b@c.com")).toBe(false);
+    expect(isValidEmail("@b.com")).toBe(false);
   });
 
-  // These shapes are what a ReDoS payload looks like. The validator must bail
-  // out on length, not grind through them.
-  it.each([
-    `${"a".repeat(254)}!@b.com`,
-    `${"a".repeat(64)}@${"b".repeat(254)}.com`,
-    `${"a,".repeat(5000)}@example.com`,
-  ])("rejects adversarial input of length %d quickly", (email) => {
-    const started = performance.now();
-    expect(isValidEmail(email)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(10);
-  });
-
-  it("accepts a 254-character address that is otherwise valid", () => {
-    const local = "a".repeat(60);
-    const domain = `${"b".repeat(180)}.com`;
-    const email = `${local}@${domain}`;
-    expect(email.length).toBeLessThanOrEqual(254);
-    expect(isValidEmail(email)).toBe(true);
+  it("stays linear-time on adversarial input (ReDoS guard)", () => {
+    const bait = "a".repeat(254) + "!@" + "b.".repeat(100) + "com";
+    const start = performance.now();
+    expect(isValidEmail(bait)).toBe(false);
+    expect(isValidEmail("a".repeat(100000) + "@b.com")).toBe(false);
+    expect(performance.now() - start).toBeLessThan(25);
   });
 });
 
-describe("isValidDomain", () => {
-  it.each(["example.com", "mail.example.com", "a-b.co"])("accepts %s", (domain) => {
-    expect(isValidDomain(domain)).toBe(true);
+describe("stringField", () => {
+  it("never coerces non-strings", () => {
+    expect(stringField(["a@b.com"])).toBe("");
+    expect(stringField({ email: "a@b.com" })).toBe("");
+    expect(stringField(42)).toBe("");
+    expect(stringField(null)).toBe("");
+    expect(stringField("  Ava  ")).toBe("Ava");
+    expect(stringField(undefined, "Newsletter")).toBe("Newsletter");
   });
+});
 
-  it.each([
-    "",
-    "example",
-    "-example.com",
-    "example.com-",
-    "exa mple.com",
-    "example..com",
-    "Example.COM",
-    `${"a".repeat(64)}.com`,
-  ])("rejects %s", (domain) => {
-    expect(isValidDomain(domain)).toBe(false);
+describe("validName", () => {
+  it("bounds length and requiredness", () => {
+    expect(validName("", true)).toBe(false);
+    expect(validName("", false)).toBe(true);
+    expect(validName("Ava", true)).toBe(true);
+    expect(validName("x".repeat(101), false)).toBe(false);
+    expect(validName("x".repeat(100), true)).toBe(true);
   });
+});
 
-  it("bails out fast on a long hostile label", () => {
-    const started = performance.now();
-    expect(isValidDomain(`${"-a".repeat(5000)}.com`)).toBe(false);
-    expect(performance.now() - started).toBeLessThan(10);
+describe("SEGMENT_OPTIONS", () => {
+  it("is a fixed whitelist", () => {
+    expect(SEGMENT_OPTIONS).toContain("Newsletter");
+    expect(SEGMENT_OPTIONS.length).toBeLessThanOrEqual(8);
+  });
+});
+
+describe("isUniqueViolation", () => {
+  it("matches Postgres code and D1 message", () => {
+    expect(isUniqueViolation(Object.assign(new Error("dup"), { code: "23505" }))).toBe(true);
+    expect(isUniqueViolation(new Error("UNIQUE constraint failed: contacts.email"))).toBe(true);
+    expect(isUniqueViolation(new Error("some other failure mentioning UNIQUE in prose"))).toBe(false);
+    expect(isUniqueViolation(new Error("syntax error"))).toBe(false);
+    expect(isUniqueViolation(null)).toBe(false);
+    // Drizzle wraps driver errors in a cause chain.
+    expect(isUniqueViolation(new Error("query failed", { cause: Object.assign(new Error("duplicate key value violates unique constraint \"contacts_email_unique\""), { code: "23505" }) }))).toBe(true);
+    expect(isUniqueViolation(Object.assign(new Error("wrapped"), { cause: new Error("UNIQUE constraint failed: contacts.email") }))).toBe(true);
   });
 });

@@ -62,6 +62,7 @@ Open [http://localhost:3000](http://localhost:3000).
 ```bash
 npx next typegen
 npm exec tsc -- --noEmit --pretty false
+npm test
 npm run build
 npm run start
 ```
@@ -76,7 +77,9 @@ Dumah uses D1 when the `DUMAH_DB` binding is present, and PostgreSQL (`DATABASE_
 
 ```bash
 npx wrangler login
-npx wrangler d1 create dumah-email   # paste the database_id into wrangler.jsonc, then commit
+npx wrangler d1 create dumah-email          # paste the database_id into wrangler.jsonc, then commit
+npx wrangler queues create dumah-send
+npx wrangler queues create dumah-send-dlq
 ```
 
 ### Deploy from your machine
@@ -86,8 +89,13 @@ npm ci
 npx wrangler d1 migrations apply DUMAH_DB --remote
 npx opennextjs-cloudflare build
 npx opennextjs-cloudflare deploy
-npx wrangler secret put DUMAH_ADMIN_PASSWORD   # 12+ characters
+npx wrangler secret put DUMAH_API_KEY          # 12+ characters: login password + bearer token
 npx wrangler secret put DUMAH_SESSION_SECRET   # 32+ characters: openssl rand -base64 48
+npx wrangler secret put UNSUB_SECRET           # one-click unsubscribe tokens
+npx wrangler secret put SES_ACCESS_KEY_ID      # or RESEND_API_KEY / POSTMARK_SERVER_TOKEN
+npx wrangler secret put SES_SECRET_ACCESS_KEY
+npx wrangler secret put POSTMARK_WEBHOOK_SECRET
+npx wrangler secret put RESEND_WEBHOOK_SECRET
 ```
 
 OpenNext copies values from local `.env*` files into the bundle, so keep secrets out of them when deploying from your machine.
@@ -156,15 +164,43 @@ public/                Dumah brand assets
 - `PATCH/DELETE /api/workflows/:id` — update or delete a workflow
 - `PATCH /api/settings` — update workspace settings
 
-## What is not connected yet
+## Sending pipeline
 
-- **Email delivery.** Nothing is sent. Campaigns are saved as drafts.
-- **DNS verification, bounces and complaints.** Domains stay pending; those figures show a dash.
-- **SMTP relay, billing, 2FA, invitation emails.** The screens say so.
-- **API-key authentication and public event tracking.** Keys can be issued but no route accepts them.
-- **Roles.** There is a single admin password; team roles are a record only.
-- Campaign type, description, sender fields and tracking choice are not saved yet.
-- Login has no rate limit beyond a short delay. Add a Cloudflare rate-limiting rule for `/api/auth/login`, or put Cloudflare Access in front.
+`POST /api/campaigns/:id/send` resolves the audience, filters suppressions, creates a
+`send_jobs` row and enqueues one `SendQueueMessage` per contact on the `SEND_QUEUE`
+binding. `worker.ts` (the Worker entry) passes HTTP to OpenNext and hands batches to
+`handleSendQueue`, which calls `processOne` per message:
+
+1. skip if the job was cancelled or the contact is already suppressed;
+2. claim `send_log` (`UNIQUE(campaign_id, contact_id, job_id)`) so retries are idempotent;
+3. compose the message (`src/lib/mail/compose.ts`): HTML → text, `List-Unsubscribe`
+   headers, VERP return path, `Message-ID`, `Feedback-ID`;
+4. pick a relay (`src/lib/mail/relay.ts`): routing rules → domain default → workspace default → first enabled;
+5. send over HTTPS: SES (SigV4 via `aws4fetch`), Postmark, Resend, or an optional
+   SMTP bridge on a VPS for PowerMTA;
+6. record the result and flush job counters; a 5xx hard-bounce reply suppresses the address.
+
+`GET /api/campaigns/:id/progress` reports counts and `POST /api/campaigns/:id/cancel`
+stops a running job. `POST /api/campaigns/:id/preflight` checks the audience with the
+optional Sharmota hygiene service before you send.
+
+Bounces and complaints arrive at `POST /api/webhooks/{ses,postmark,resend}` (SNS
+signature, shared-secret query token, Svix signature respectively) and land in
+`suppressions`, so a hard-bounced address is never mailed again. One-click unsubscribe
+links open `POST /api/unsubscribe?t=<signed token>` (RFC 8058).
+
+Transport notes: Cloudflare Workers cannot open port 25, so SES/Postmark/Resend must
+be called over HTTPS. PowerMTA + Storm + SpamScope are not part of this codebase; the
+only SMTP path is the `smtp-bridge` transport, which POSTs raw MIME to a VPS you run.
+
+### Configure a relay
+
+Relays live in the `relays` table (`provider`, `transport`, `authSecretRef`, `secretRef`,
+`region`, `poolName`, `maxMessagesPerSecond`, `enabled`). Point a domain or the
+workspace at one through `domains.default_relay_id` / `workspace_settings.default_relay_id`,
+or add per-recipient-domain rules in `workspace_settings.routing`
+(`[{"recipientDomains":["gmail.com"],"provider":"ses"}]`). Until a verified domain and
+an enabled relay exist, queued messages are logged as `skipped` (`context missing`).
 
 ## Attribution
 

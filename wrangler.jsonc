@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "dumah-email",
-  "main": ".open-next/worker.js",
+  "main": "worker.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": {
@@ -16,14 +16,42 @@
       "migrations_dir": "cloudflare/d1/migrations"
     }
   ],
-  // Auth is on. If BOTH secrets are missing, every page 401s:
-  //   npx wrangler secret put DUMAH_ADMIN_PASSWORD   # 12+ characters
-  //   npx wrangler secret put DUMAH_SESSION_SECRET   # 32+ characters
-  // Set them under Settings > Variables and Secrets, never in this vars block.
+  "queues": {
+    "producers": [{ "binding": "SEND_QUEUE", "queue": "dumah-send" }],
+    "consumers": [
+      {
+        "queue": "dumah-send",
+        "max_batch_size": 25,
+        "max_batch_timeout": 30,
+        "max_retries": 3,
+        "dead_letter_queue": "dumah-send-dlq",
+        "max_concurrency": 5
+      }
+    ]
+  },
+  // Fail closed: the app stays locked until DUMAH_API_KEY and DUMAH_SESSION_SECRET
+  // are set with `wrangler secret put` (see .dev.vars.example).
   "vars": {
     "DUMAH_REQUIRE_AUTH": "true"
   },
   "observability": {
     "enabled": true
   }
+  // ============================================================
+  // Secrets — set via `wrangler secret put <NAME>`
+  // ============================================================
+  // DUMAH_API_KEY             login password + bearer token for the API (12+ chars)
+  // DUMAH_SESSION_SECRET      HMAC key for session cookies (32+ chars)
+  // UNSUB_SECRET              HMAC key for one-click unsubscribe tokens
+  // SES_ACCESS_KEY_ID         AWS SES API access key
+  // SES_SECRET_ACCESS_KEY     AWS SES API secret
+  // POSTMARK_SERVER_TOKEN     Postmark Server API token
+  // POSTMARK_WEBHOOK_SECRET   shared secret for /api/webhooks/postmark?t=
+  // RESEND_API_KEY            Resend API key
+  // RESEND_WEBHOOK_SECRET     Svix signing secret for /api/webhooks/resend
+  // PMTA_BRIDGE_TOKEN         (optional) bearer token for a VPS SMTP bridge
+  // RSPAMD_URL                (optional) rspamd /checkv2 endpoint
+  // SHARMOTA_API_URL          (optional) list-hygiene service
+  // SHARMOTA_TOKEN            (optional) bearer token for that service
+  // APP_BASE_URL              public URL used in List-Unsubscribe links
 }
