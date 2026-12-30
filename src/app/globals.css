@@ -204,7 +204,7 @@ h1, h2, h3, h4, p { margin: 0; }
 .pill-sent, .pill-active, .pill-subscribed, .pill-verified, .pill-paid { color: #8fd49a; border-color: rgba(127, 178, 133, 0.3); background: var(--green-soft); }
 .pill-draft, .pill-paused { color: #a5a5a5; }
 .pill-scheduled, .pill-pending, .pill-invited { color: #e3c878; border-color: rgba(201, 168, 106, 0.35); background: var(--amber-soft); }
-.pill-unsubscribed, .pill-failed { color: #ff9d9d; border-color: rgba(229, 72, 77, 0.3); background: var(--red-soft); }
+.pill-unsubscribed, .pill-failed, .pill-bounced, .pill-complained { color: #ff9d9d; border-color: rgba(229, 72, 77, 0.3); background: var(--red-soft); }
 .dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; display: inline-block; }
 
 /* ============ Tabs ============ */

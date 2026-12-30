@@ -67,3 +67,12 @@ export function authRequired(): boolean {
   if (flag === "false") return false;
   return adminPassword() !== "";
 }
+
+export const MIN_PASSWORD_LENGTH = 12;
+export const MIN_SECRET_LENGTH = 32;
+export const MAX_PASSWORD_LENGTH = 256;
+
+/** True when the configured password and session secret are long enough to trust. */
+export function credentialsValid(): boolean {
+  return adminPassword().length >= MIN_PASSWORD_LENGTH && sessionSecret().length >= MIN_SECRET_LENGTH;
+}

@@ -26,9 +26,9 @@ import { classNames } from "@/components/ui";
 type Notify = (message: string, tone?: "success" | "error") => void;
 
 const campaignTypes = [
-  { id: "marketing", name: "Marketing", description: "Subscribed contacts, includes unsubscribe link" },
-  { id: "transactional", name: "Transactional", description: "All contacts, no subscription check or footer" },
-  { id: "headless", name: "Headless", description: "Subscribed contacts, no Dumah footer" },
+  { id: "marketing", name: "Marketing", description: "Subscribed contacts, includes unsubscribe link", available: true },
+  { id: "transactional", name: "Transactional", description: "Not available yet. Every campaign goes to subscribed contacts only.", available: false },
+  { id: "headless", name: "Headless", description: "Not available yet. Every campaign includes the unsubscribe link.", available: false },
 ] as const;
 
 const toolbarIcons = [Bold, Italic, Underline, Strikethrough, Code, List, ListOrdered, AlignLeft, Link2, ImageIcon] as const;
@@ -51,14 +51,14 @@ export function CampaignCreateView({
   onGoDomains: () => void;
 }) {
   const [name, setName] = useState(editCampaign?.name ?? template?.name ?? "");
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(editCampaign?.description ?? "");
   const [type, setType] = useState<(typeof campaignTypes)[number]["id"]>("marketing");
   const [subject, setSubject] = useState(editCampaign?.subject ?? template?.subject ?? "");
   const verifiedDomains = data.domains.filter((domain) => domain.status === "verified");
   const [fromDomain, setFromDomain] = useState(verifiedDomains[0]?.domain ?? "");
-  const [fromName, setFromName] = useState(data.settings.fromName || "DUMAH");
-  const [replyTo, setReplyTo] = useState(data.settings.replyTo);
-  const [tracking, setTracking] = useState("project");
+  const [fromName, setFromName] = useState(editCampaign?.fromName ?? data.settings.fromName ?? "");
+  const [replyTo, setReplyTo] = useState(editCampaign?.replyTo ?? data.settings.replyTo);
+  const [tracking, setTracking] = useState<string>(editCampaign?.tracking ?? "project");
   const [body, setBody] = useState(editCampaign?.content ?? template?.content ?? "");
   const [mode, setMode] = useState<"visual" | "html">("visual");
   const [saving, setSaving] = useState(false);
@@ -73,7 +73,17 @@ export function CampaignCreateView({
     }
     setSaving(true);
     try {
-      const payload = { name, subject, audience: editCampaign?.audience ?? "All subscribed contacts", content: body };
+      // Only store a sender override when it differs from the workspace default, so later changes to Settings still apply.
+      const payload = {
+        name,
+        subject,
+        audience: editCampaign?.audience ?? "All subscribed contacts",
+        content: body,
+        description,
+        fromName: fromName.trim() === data.settings.fromName ? "" : fromName.trim(),
+        replyTo: replyTo.trim() === data.settings.replyTo ? "" : replyTo.trim(),
+        tracking,
+      };
       if (editCampaign) {
         await apiRequest(`/api/campaigns/${editCampaign.id}`, { method: "PATCH", body: JSON.stringify(payload) });
       } else {
@@ -116,7 +126,7 @@ export function CampaignCreateView({
           <h2 className="panel-title" style={{ marginBottom: 13 }}>Campaign type</h2>
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {campaignTypes.map((option) => (
-              <button key={option.id} type="button" role="radio" aria-checked={type === option.id} className={classNames("radio-card", type === option.id && "selected")} onClick={() => setType(option.id)}>
+              <button key={option.id} type="button" role="radio" aria-checked={type === option.id} aria-disabled={!option.available} disabled={!option.available} style={option.available ? undefined : { opacity: 0.55 }} className={classNames("radio-card", type === option.id && "selected")} onClick={() => setType(option.id)}>
                 <span className="radio-dot" />
                 <span>
                   <strong>{option.name}</strong>
@@ -226,7 +236,7 @@ export function CampaignCreateView({
           )}
         </div>
         <div className="form-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-          <span className="help">Only the name, subject and body are saved for now. Sending isn&rsquo;t connected.</span>
+          <span className="help">Saving never sends anything. Use Send on the campaign card when you are ready.</span>
           <button type="submit" className="btn btn-primary" disabled={saving}><Check size={13} />{saving ? "Saving…" : "Save draft"}</button>
         </div>
       </section>

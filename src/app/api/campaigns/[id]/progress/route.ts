@@ -15,6 +15,7 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
 
   const done = job.sent + job.failed + job.suppressed + job.skipped;
   return NextResponse.json({
+    progress: {
     jobId: job.id,
     status: job.status,
     total: job.total,
@@ -26,5 +27,6 @@ export async function GET(_request: NextRequest, context: { params: Promise<{ id
     percentComplete: job.total > 0 ? Math.round((done / job.total) * 100) : 100,
     startedAt: job.startedAt,
     completedAt: job.completedAt,
+    },
   });
 }

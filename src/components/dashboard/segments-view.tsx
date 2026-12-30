@@ -4,22 +4,12 @@ import { ArrowRight, Layers, List, Plus, Search, Trash2, LayoutGrid, X } from "l
 import { useMemo, useState } from "react";
 import type { Contact, DashboardData, SegmentRule } from "@/lib/types";
 import { apiRequest } from "@/lib/client";
+import { filterByRules } from "@/lib/segments/resolve";
 import { classNames, formatNumber, Modal, EmptyState } from "@/components/ui";
 
 type Notify = (message: string, tone?: "success" | "error") => void;
 
-function countMatches(contacts: Contact[], rules: SegmentRule[], type: "rules" | "manual") {
-  // Hand-picking contacts isn't built yet, so an empty manual segment matches nobody.
-  if (type === "manual" && rules.length === 0) return 0;
-  return contacts.filter((contact) =>
-    rules.every((rule) => {
-      const actual = (rule.field === "emailDomain" ? contact.email.split("@")[1] ?? "" : contact[rule.field]).toLowerCase();
-      const wanted = rule.value.trim().toLowerCase();
-      if (rule.operator === "contains") return actual.includes(wanted);
-      return rule.operator === "is" ? actual === wanted : actual !== wanted;
-    }),
-  ).length;
-}
+const countMatches = (contacts: Contact[], rules: SegmentRule[], type: "rules" | "manual") => filterByRules(contacts, rules, type).length;
 
 const fieldLabels = { segment: "Segment", status: "Status", emailDomain: "Email domain" } as const;
 const operatorLabels = { is: "is", is_not: "is not", contains: "contains" } as const;

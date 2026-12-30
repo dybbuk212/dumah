@@ -4,6 +4,7 @@ import type {
   Contact,
   DashboardData,
   Domain,
+  DnsRecord,
   RelayConfig,
   RelayInput,
   Segment,
@@ -24,6 +25,10 @@ export type CampaignInput = {
   subject: string;
   audience?: string;
   content?: string;
+  description?: string;
+  fromName?: string | null;
+  replyTo?: string | null;
+  tracking?: "project" | "always" | "never";
   status?: "draft" | "scheduled" | "sent" | "active";
   recipients?: number;
   delivered?: number;
@@ -47,6 +52,35 @@ export type WorkflowInput = {
 export type SettingsInput = Partial<
   Omit<WorkspaceSettings, "id" | "plan" | "monthlyLimit" | "publicKey">
 > & { publicKey?: string };
+
+export type BounceEventInput = {
+  provider: string;
+  messageId?: string;
+  email: string;
+  eventType: "bounce" | "complaint";
+  bounceType?: "permanent" | "transient" | "undetermined";
+  bounceSubtype?: string;
+  smtpCode?: string;
+  smtpResponse?: string;
+  raw?: string;
+};
+
+export type EmailEventInput = {
+  eventType: "open" | "click";
+  campaignId: number;
+  contactId: number;
+  messageId?: string;
+  url?: string;
+  userAgent?: string;
+};
+
+export type DomainVerificationPatch = {
+  status?: Domain["status"];
+  dnsRecords?: DnsRecord[];
+  providerRef?: string | null;
+  lastVerifiedAt?: string | null;
+  dkimSelector?: string | null;
+};
 
 export type SendJobInput = {
   campaignId: number;
@@ -105,7 +139,8 @@ export interface WorkspaceStore {
   updateTeamMemberRole(id: number, role: TeamMember["role"]): Promise<TeamMember | null>;
   removeTeamMember(id: number): Promise<boolean>;
   createDomain(domain: string): Promise<Domain>;
-  verifyDomain(id: number): Promise<Domain | null>;
+  getDomain(id: number): Promise<Domain | null>;
+  updateDomainVerification(id: number, patch: DomainVerificationPatch): Promise<Domain | null>;
   deleteDomain(id: number): Promise<boolean>;
   resetProjectData(): Promise<void>;
   deleteProject(): Promise<void>;
@@ -126,6 +161,8 @@ export interface WorkspaceStore {
   createSendJob(input: SendJobInput): Promise<SendJob>;
   updateSendJob(id: number, patch: SendJobPatch): Promise<SendJob | null>;
   getSendJob(id: number): Promise<SendJob | null>;
+  /** Adds to the counters in one statement, so concurrent queue consumers cannot overwrite each other. */
+  incrementSendJob(id: number, delta: { sent: number; failed: number; suppressed: number; skipped: number }): Promise<SendJob | null>;
   getLatestSendJobForCampaign(campaignId: number): Promise<SendJob | null>;
 
   // Send log
@@ -134,6 +171,15 @@ export interface WorkspaceStore {
   completeSendLog(input: SendLogComplete): Promise<void>;
   insertSendLog(input: SendLogComplete): Promise<void>;
   countSendLogByStatus(jobId: number): Promise<Record<SendLogStatus, number>>;
+
+  // Delivery events
+  recordBounceEvent(input: BounceEventInput): Promise<void>;
+  /** Counts a transient failure for a contact. Restarts at 1 when the last one is older than the window. */
+  recordSoftBounce(email: string, windowDays: number): Promise<number>;
+  resetSoftBounce(email: string): Promise<void>;
+  /** Stores an open/click. Returns true the first time a contact does that to a campaign. */
+  recordEmailEvent(input: EmailEventInput): Promise<boolean>;
+  purgeOldSendLogs(days: number): Promise<number>;
 
   // Targeted reads, so the send hot path never loads the whole workspace
   getCampaign(id: number): Promise<Campaign | null>;

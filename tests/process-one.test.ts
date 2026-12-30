@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createBatchCache, processOne } from "@/lib/queue/process-message";
+import { createBatchCache, processOne, trackingEnabled } from "@/lib/queue/process-message";
 import type { Campaign, Contact, Domain, RelayConfig, SendJob, WorkspaceSettings } from "@/lib/types";
 
 vi.mock("@/lib/mail/send", () => ({ sendCampaignEmail: vi.fn() }));
@@ -13,7 +13,7 @@ import { sendCampaignEmail } from "@/lib/mail/send";
 const campaign: Campaign = {
   id: 42, name: "Spring Launch", subject: "Hello", status: "active",
   audience: "Newsletter", recipients: 100, delivered: 0, opens: 0, clicks: 0,
-  content: "<p>Hi</p>", sentAt: null,
+  content: "<p>Hi</p>", description: "", fromName: null, replyTo: null, tracking: "project", sentAt: null,
   createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
 };
 const contact: Contact = {
@@ -52,6 +52,7 @@ type FakeState = {
   suppressions: Set<string>;
   cancelledJobs: Set<number>;
   missingContact: boolean;
+  softBounces: number;
 };
 
 const key = (campaignId: number, contactId: number, jobId: number) => `${campaignId}:${contactId}:${jobId}`;
@@ -87,15 +88,18 @@ function createFakeStore(state: FakeState) {
       state.suppressions.add(input.email.toLowerCase());
       return true;
     }),
+    recordBounceEvent: vi.fn(async () => undefined),
+    recordSoftBounce: vi.fn(async () => state.softBounces),
+    resetSoftBounce: vi.fn(async () => undefined),
   };
 }
 
 function freshState(overrides: Partial<FakeState> = {}): FakeState {
-  return { sendLogs: new Map(), suppressions: new Set(), cancelledJobs: new Set(), missingContact: false, ...overrides };
+  return { sendLogs: new Map(), suppressions: new Set(), cancelledJobs: new Set(), missingContact: false, softBounces: 1, ...overrides };
 }
 
 const message = {
-  v: 1 as const, campaignId: 42, contactId: 7, jobId: 99,
+  v: 1 as const, campaignId: 42, contactId: 7, jobId: 99, baseUrl: "https://app.example.com",
   workspaceId: 1, enqueuedAt: Date.now(), idempotencyKey: "c42-u7-j99",
 };
 const env = { UNSUB_SECRET: "test-secret" } as never;
@@ -115,6 +119,27 @@ describe("processOne — happy path", () => {
     expect(result.outcome).toBe("sent");
     expect(sendCampaignEmail).toHaveBeenCalledTimes(1);
     expect(state.sendLogs.get("42:7:99")?.status).toBe("sent");
+  });
+
+  it("resets the soft-bounce streak after a delivery", async () => {
+    const state = freshState();
+    const store = createFakeStore(state);
+    currentStore = store;
+    vi.mocked(sendCampaignEmail).mockResolvedValue({ messageId: "<a@dumah.io>", relayId: 1, provider: "ses", reason: "" });
+
+    await processOne(message, env, createBatchCache());
+    expect(store.resetSoftBounce).toHaveBeenCalledWith("alice@example.com");
+  });
+
+  it("passes the base URL and tracking settings to the mailer", async () => {
+    const state = freshState();
+    currentStore = createFakeStore(state);
+    vi.mocked(sendCampaignEmail).mockResolvedValue({ messageId: "<a@dumah.io>", relayId: 1, provider: "ses", reason: "" });
+
+    await processOne(message, env, createBatchCache());
+    const [input] = vi.mocked(sendCampaignEmail).mock.calls[0];
+    expect(input.baseUrl).toBe("https://app.example.com");
+    expect(input.tracking).toEqual({ secret: "test-secret", opens: true, clicks: true });
   });
 });
 
@@ -184,6 +209,44 @@ describe("processOne — provider errors", () => {
     expect(state.suppressions.has("alice@example.com")).toBe(true);
   });
 
+  it("never suppresses a contact over a provider outage", async () => {
+    const state = freshState();
+    currentStore = createFakeStore(state);
+    vi.mocked(sendCampaignEmail).mockRejectedValue(new Error("SES 400: Configuration set does not exist (request 1798603550123)"));
+
+    await expect(processOne(message, env, createBatchCache())).rejects.toThrow();
+    expect(state.suppressions.size).toBe(0);
+  });
+
+  it("counts a mailbox-full bounce without suppressing the first time", async () => {
+    const state = freshState({ softBounces: 1 });
+    currentStore = createFakeStore(state);
+    vi.mocked(sendCampaignEmail).mockRejectedValue(new Error("452 4.2.2 mailbox full"));
+
+    await expect(processOne(message, env, createBatchCache())).rejects.toThrow(/452/);
+    expect(state.suppressions.size).toBe(0);
+  });
+
+  it("suppresses after the third soft bounce", async () => {
+    const state = freshState({ softBounces: 3 });
+    currentStore = createFakeStore(state);
+    vi.mocked(sendCampaignEmail).mockRejectedValue(new Error("452 4.2.2 mailbox full"));
+
+    const result = await processOne(message, env, createBatchCache());
+    expect(result.outcome).toBe("suppressed");
+    expect(state.suppressions.has("alice@example.com")).toBe(true);
+  });
+
+  it("does not count a queue retry of a failed message again", async () => {
+    const state = freshState({ sendLogs: new Map([["42:7:99", { status: "failed" }]]) });
+    const store = createFakeStore(state);
+    currentStore = store;
+    vi.mocked(sendCampaignEmail).mockRejectedValue(new Error("452 4.2.2 mailbox full"));
+
+    await expect(processOne(message, env, createBatchCache())).rejects.toThrow();
+    expect(store.recordSoftBounce).not.toHaveBeenCalled();
+  });
+
   it("fails and rethrows on a 503 transient error", async () => {
     const state = freshState();
     currentStore = createFakeStore(state);
@@ -211,5 +274,29 @@ describe("processOne — cancellation and missing context", () => {
 
     const result = await processOne(message, env, createBatchCache());
     expect(result.outcome).toBe("skipped");
+  });
+});
+
+describe("trackingEnabled", () => {
+  it("follows the workspace setting by default", () => {
+    expect(trackingEnabled("project", "enabled")).toBe(true);
+    expect(trackingEnabled("project", "disabled")).toBe(false);
+  });
+  it("lets a campaign force tracking on or off", () => {
+    expect(trackingEnabled("never", "enabled")).toBe(false);
+    expect(trackingEnabled("always", "disabled")).toBe(true);
+  });
+});
+
+describe("processOne — per-campaign tracking", () => {
+  it("sends without tracking when the campaign opts out", async () => {
+    const state = freshState();
+    const store = createFakeStore(state);
+    store.getCampaign = vi.fn(async () => ({ ...campaign, tracking: "never" as const }));
+    currentStore = store;
+    vi.mocked(sendCampaignEmail).mockResolvedValue({ messageId: "<a@dumah.io>", relayId: 1, provider: "ses", reason: "" });
+
+    await processOne(message, env, createBatchCache());
+    expect(vi.mocked(sendCampaignEmail).mock.calls[0][0].tracking).toBeUndefined();
   });
 });

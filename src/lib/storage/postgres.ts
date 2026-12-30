@@ -6,6 +6,7 @@ import {
   apiKeys,
   bounceEvents,
   campaigns,
+  emailEvents,
   contacts,
   dailyMetrics,
   domains,
@@ -24,6 +25,7 @@ import type {
   Campaign,
   Contact,
   DashboardData,
+  DnsRecord,
   Domain,
   RelayConfig,
   RelayInput,
@@ -40,8 +42,11 @@ import type {
   WorkspaceSettings,
 } from "@/lib/types";
 import type {
+  BounceEventInput,
   CampaignInput,
   ContactInput,
+  DomainVerificationPatch,
+  EmailEventInput,
   SegmentInput,
   SendJobInput,
   SendJobPatch,
@@ -51,6 +56,7 @@ import type {
   WorkflowInput,
   WorkspaceStore,
 } from "@/lib/storage/types";
+import { contactStatusForSuppression } from "@/lib/hygiene/bounces";
 import { maskSecret, storedSecret } from "@/lib/secrets";
 
 const serialize = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -62,6 +68,18 @@ const parseRules = (raw: string): SegmentRule[] => {
     return [];
   }
 };
+const parseDnsRecords = (raw: string | null | undefined): DnsRecord[] => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as DnsRecord[]) : [];
+  } catch {
+    return [];
+  }
+};
+
+const mapDomainRow = (row: typeof domains.$inferSelect): Domain => ({ ...serialize(row), dnsRecords: parseDnsRecords(row.dnsRecords) }) as unknown as Domain;
+
 const parseRouting = (raw: string | null | undefined): RelayRoutingRule[] => {
   if (!raw) return [];
   try {
@@ -121,7 +139,7 @@ export class PostgresStore implements WorkspaceStore {
       segments: segmentRows.map(mapSegment),
       apiKeys: keyRows.map((row) => ({ ...row, key: maskSecret(row.key) })),
       teamMembers: memberRows,
-      domains: domainRows,
+      domains: domainRows.map(mapDomainRow),
       relays: relayRows,
       suppressions: suppressionRows,
       suppressionCounts: {
@@ -142,6 +160,10 @@ export class PostgresStore implements WorkspaceStore {
       subject: input.subject,
       audience: input.audience ?? "All subscribers",
       content: input.content ?? "",
+      description: input.description ?? "",
+      fromName: input.fromName || null,
+      replyTo: input.replyTo || null,
+      tracking: input.tracking ?? "project",
       status,
       recipients,
       delivered: sent ? input.delivered ?? Math.floor(recipients * 0.99) : input.delivered ?? 0,
@@ -161,6 +183,10 @@ export class PostgresStore implements WorkspaceStore {
     if (input.subject !== undefined) updates.subject = input.subject;
     if (input.audience !== undefined) updates.audience = input.audience;
     if (input.content !== undefined) updates.content = input.content;
+    if (input.description !== undefined) updates.description = input.description;
+    if (input.fromName !== undefined) updates.fromName = input.fromName || null;
+    if (input.replyTo !== undefined) updates.replyTo = input.replyTo || null;
+    if (input.tracking !== undefined) updates.tracking = input.tracking;
     if (input.status !== undefined) {
       updates.status = input.status;
       if (input.status === "sent" && input.delivered === undefined) updates.sentAt = new Date();
@@ -303,12 +329,24 @@ export class PostgresStore implements WorkspaceStore {
   async createDomain(domain: string) {
     const [row] = await db.insert(domains).values({ domain: domain.toLowerCase(), status: "pending" }).returning();
     await db.insert(activities).values({ type: "domain", title: `${row.domain} was added`, detail: "Awaiting DNS verification" });
-    return serialize(row) as unknown as Domain;
+    return mapDomainRow(row);
   }
 
-  async verifyDomain(id: number) {
-    const [row] = await db.update(domains).set({ status: "verified" }).where(eq(domains.id, id)).returning();
-    return row ? (serialize(row) as unknown as Domain) : null;
+  async getDomain(id: number): Promise<Domain | null> {
+    const [row] = await db.select().from(domains).where(eq(domains.id, id)).limit(1);
+    return row ? mapDomainRow(row) : null;
+  }
+
+  async updateDomainVerification(id: number, patch: DomainVerificationPatch): Promise<Domain | null> {
+    const updates: Partial<typeof domains.$inferInsert> = {};
+    if (patch.status !== undefined) updates.status = patch.status;
+    if (patch.dnsRecords !== undefined) updates.dnsRecords = JSON.stringify(patch.dnsRecords);
+    if (patch.providerRef !== undefined) updates.providerRef = patch.providerRef;
+    if (patch.lastVerifiedAt !== undefined) updates.lastVerifiedAt = patch.lastVerifiedAt ? new Date(patch.lastVerifiedAt) : null;
+    if (patch.dkimSelector !== undefined) updates.dkimSelector = patch.dkimSelector;
+    if (Object.keys(updates).length === 0) return this.getDomain(id);
+    const [row] = await db.update(domains).set(updates).where(eq(domains.id, id)).returning();
+    return row ? mapDomainRow(row) : null;
   }
 
   async deleteDomain(id: number) {
@@ -370,17 +408,23 @@ export class PostgresStore implements WorkspaceStore {
   }
 
   async suppress(input: SuppressionInput): Promise<boolean> {
+    const email = input.email.toLowerCase();
+    const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
+    // A permanent suppression is never overwritten. A temporary or lapsed one is replaced.
     const [row] = await db
       .insert(suppressions)
-      .values({
-        email: input.email.toLowerCase(),
-        reason: input.reason,
-        source: input.source,
-        detail: input.detail,
-        expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+      .values({ email, reason: input.reason, source: input.source, detail: input.detail, expiresAt })
+      .onConflictDoUpdate({
+        target: suppressions.email,
+        set: { reason: input.reason, source: input.source, detail: input.detail, expiresAt },
+        setWhere: sql`${suppressions.expiresAt} IS NOT NULL`,
       })
-      .onConflictDoNothing({ target: suppressions.email })
       .returning({ id: suppressions.id });
+
+    const status = contactStatusForSuppression(input.reason, expiresAt !== null);
+    if (status) {
+      await db.update(contacts).set({ status }).where(and(sql`lower(${contacts.email}) = ${email}`, inArray(contacts.status, ["subscribed", "pending"])));
+    }
     return !!row;
   }
 
@@ -420,6 +464,21 @@ export class PostgresStore implements WorkspaceStore {
     if (patch.completedAt !== undefined) updates.completedAt = patch.completedAt ? new Date(patch.completedAt) : null;
 
     const [row] = await db.update(sendJobs).set(updates).where(eq(sendJobs.id, id)).returning();
+    return row ? (serialize(row) as unknown as SendJob) : null;
+  }
+
+  async incrementSendJob(id: number, delta: { sent: number; failed: number; suppressed: number; skipped: number }): Promise<SendJob | null> {
+    const [row] = await db
+      .update(sendJobs)
+      .set({
+        sent: sql`${sendJobs.sent} + ${delta.sent}`,
+        failed: sql`${sendJobs.failed} + ${delta.failed}`,
+        suppressed: sql`${sendJobs.suppressed} + ${delta.suppressed}`,
+        skipped: sql`${sendJobs.skipped} + ${delta.skipped}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(sendJobs.id, id))
+      .returning();
     return row ? (serialize(row) as unknown as SendJob) : null;
   }
 
@@ -513,7 +572,64 @@ export class PostgresStore implements WorkspaceStore {
 
   async getVerifiedDomain(): Promise<Domain | null> {
     const [row] = await db.select().from(domains).where(eq(domains.status, "verified")).orderBy(domains.id).limit(1);
-    return row ? (serialize(row) as unknown as Domain) : null;
+    return row ? mapDomainRow(row) : null;
+  }
+
+  // --- Delivery events ---
+  async recordBounceEvent(input: BounceEventInput): Promise<void> {
+    await db.insert(bounceEvents).values({
+      provider: input.provider,
+      messageId: input.messageId ?? null,
+      email: input.email.toLowerCase(),
+      eventType: input.eventType,
+      bounceType: input.bounceType ?? null,
+      bounceSubtype: input.bounceSubtype ?? null,
+      smtpCode: input.smtpCode ?? null,
+      smtpResponse: input.smtpResponse ? input.smtpResponse.slice(0, 1000) : null,
+      raw: input.raw ? input.raw.slice(0, 4000) : null,
+    });
+  }
+
+  async recordSoftBounce(email: string, windowDays: number): Promise<number> {
+    const result = await db.execute(sql`
+      UPDATE contacts
+      SET soft_bounce_count = CASE WHEN last_soft_bounce_at IS NOT NULL AND last_soft_bounce_at > now() - make_interval(days => ${Math.floor(windowDays)}::int) THEN soft_bounce_count + 1 ELSE 1 END,
+          last_soft_bounce_at = now()
+      WHERE lower(email) = ${email.toLowerCase()}
+      RETURNING soft_bounce_count`);
+    return Number((result.rows[0] as { soft_bounce_count?: number } | undefined)?.soft_bounce_count ?? 0);
+  }
+
+  async resetSoftBounce(email: string): Promise<void> {
+    await db.execute(sql`UPDATE contacts SET soft_bounce_count = 0, last_soft_bounce_at = NULL WHERE lower(email) = ${email.toLowerCase()} AND soft_bounce_count > 0`);
+  }
+
+  async recordEmailEvent(input: EmailEventInput): Promise<boolean> {
+    const [prior] = await db
+      .select({ id: emailEvents.id })
+      .from(emailEvents)
+      .where(and(eq(emailEvents.campaignId, input.campaignId), eq(emailEvents.contactId, input.contactId), eq(emailEvents.eventType, input.eventType)))
+      .limit(1);
+    await db.insert(emailEvents).values({
+      eventType: input.eventType,
+      campaignId: input.campaignId,
+      contactId: input.contactId,
+      messageId: input.messageId ?? null,
+      url: input.url ?? null,
+      userAgent: input.userAgent ? input.userAgent.slice(0, 200) : null,
+    });
+    if (!prior) {
+      await db
+        .update(campaigns)
+        .set(input.eventType === "open" ? { opens: sql`${campaigns.opens} + 1` } : { clicks: sql`${campaigns.clicks} + 1` })
+        .where(eq(campaigns.id, input.campaignId));
+    }
+    return !prior;
+  }
+
+  async purgeOldSendLogs(days: number): Promise<number> {
+    const result = await db.execute(sql`DELETE FROM send_log WHERE created_at < now() - make_interval(days => ${Math.floor(days)}::int)`);
+    return result.rowCount ?? 0;
   }
 
   async resetProjectData() {

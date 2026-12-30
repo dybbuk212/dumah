@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { contactStatusForSuppression } from "@/lib/hygiene/bounces";
 import type {
   Activity,
   ApiKey,
@@ -7,6 +8,7 @@ import type {
   Contact,
   DailyMetric,
   DashboardData,
+  DnsRecord,
   Domain,
   RelayConfig,
   RelayInput,
@@ -25,8 +27,11 @@ import type {
 } from "@/lib/types";
 import { maskSecret, storedSecret } from "@/lib/secrets";
 import type {
+  BounceEventInput,
   CampaignInput,
   ContactInput,
+  DomainVerificationPatch,
+  EmailEventInput,
   SegmentInput,
   SendJobInput,
   SendJobPatch,
@@ -37,7 +42,7 @@ import type {
   WorkspaceStore,
 } from "@/lib/storage/types";
 
-type CampaignRow = { id: number; name: string; subject: string; status: string; audience: string; recipients: number; delivered: number; opens: number; clicks: number; content: string; sent_at: string | null; created_at: string; updated_at: string };
+type CampaignRow = { id: number; name: string; subject: string; status: string; audience: string; recipients: number; delivered: number; opens: number; clicks: number; content: string; description: string | null; from_name: string | null; reply_to: string | null; tracking: string | null; sent_at: string | null; created_at: string; updated_at: string };
 type ContactRow = { id: number; email: string; first_name: string; last_name: string; status: string; segment: string; created_at: string; last_active_at: string };
 type WorkflowRow = { id: number; name: string; description: string; trigger: string; status: string; steps: number; entered: number; completed: number; updated_at: string };
 type TemplateRow = { id: number; name: string; category: string; subject: string; content: string; accent: string; updated_at: string };
@@ -47,13 +52,13 @@ type SettingsRow = { id: number; workspace_name: string; from_name: string; from
 type SegmentRow = { id: number; name: string; description: string; type: string; rules: string; created_at: string };
 type ApiKeyRow = { id: number; name: string; key: string; access: string; scope: string; last_used_at: string | null; expires_at: string | null; created_at: string };
 type TeamMemberRow = { id: number; name: string; email: string; role: string; status: string; created_at: string };
-type DomainRow = { id: number; domain: string; status: string; created_at: string; default_relay_id: number | null; dkim_selector: string | null };
+type DomainRow = { id: number; domain: string; status: string; created_at: string; default_relay_id: number | null; dkim_selector: string | null; dns_records: string | null; provider_ref: string | null; last_verified_at: string | null };
 type RelayRow = { id: number; name: string; provider: string; transport: string; endpoint: string; region: string | null; pool_name: string | null; auth_secret_ref: string; secret_ref: string | null; max_messages_per_second: number; enabled: number; created_at: string; updated_at: string };
 type SuppressionRow = { id: number; email: string; reason: string; source: string; detail: string; expires_at: string | null; created_at: string };
 type SendJobRow = { id: number; campaign_id: number; workspace_id: number; status: string; total: number; enqueued: number; sent: number; failed: number; suppressed: number; skipped: number; started_at: string | null; completed_at: string | null; created_at: string; updated_at: string };
 type SendLogRow = { id: number; campaign_id: number; contact_id: number; job_id: number; email: string; relay_id: number | null; provider: string | null; message_id: string | null; status: string; error: string | null; created_at: string; updated_at: string };
 
-const mapCampaign = (row: CampaignRow): Campaign => ({ id: row.id, name: row.name, subject: row.subject, status: row.status as CampaignStatus, audience: row.audience, recipients: row.recipients, delivered: row.delivered, opens: row.opens, clicks: row.clicks, content: row.content, sentAt: row.sent_at, createdAt: row.created_at, updatedAt: row.updated_at });
+const mapCampaign = (row: CampaignRow): Campaign => ({ id: row.id, name: row.name, subject: row.subject, status: row.status as CampaignStatus, audience: row.audience, recipients: row.recipients, delivered: row.delivered, opens: row.opens, clicks: row.clicks, content: row.content, description: row.description ?? "", fromName: row.from_name ?? null, replyTo: row.reply_to ?? null, tracking: (row.tracking ?? "project") as Campaign["tracking"], sentAt: row.sent_at, createdAt: row.created_at, updatedAt: row.updated_at });
 const mapContact = (row: ContactRow): Contact => ({ id: row.id, email: row.email, firstName: row.first_name, lastName: row.last_name, status: row.status as Contact["status"], segment: row.segment, createdAt: row.created_at, lastActiveAt: row.last_active_at });
 const mapWorkflow = (row: WorkflowRow): Workflow => ({ id: row.id, name: row.name, description: row.description, trigger: row.trigger, status: row.status as Workflow["status"], steps: row.steps, entered: row.entered, completed: row.completed, updatedAt: row.updated_at });
 const mapTemplate = (row: TemplateRow): Template => ({ id: row.id, name: row.name, category: row.category, subject: row.subject, content: row.content, accent: row.accent as Template["accent"], updatedAt: row.updated_at });
@@ -68,7 +73,16 @@ const parseRules = (raw: string): SegmentRule[] => {
 const mapSegment = (row: SegmentRow): Segment => ({ id: row.id, name: row.name, description: row.description, type: row.type as Segment["type"], rules: parseRules(row.rules), createdAt: row.created_at });
 const mapApiKey = (row: ApiKeyRow): ApiKey => ({ id: row.id, name: row.name, key: maskSecret(row.key), access: row.access, scope: row.scope, lastUsedAt: row.last_used_at, expiresAt: row.expires_at, createdAt: row.created_at });
 const mapTeamMember = (row: TeamMemberRow): TeamMember => ({ id: row.id, name: row.name, email: row.email, role: row.role as TeamMember["role"], status: row.status as TeamMember["status"], createdAt: row.created_at });
-const mapDomain = (row: DomainRow): Domain => ({ id: row.id, domain: row.domain, status: row.status as Domain["status"], createdAt: row.created_at, defaultRelayId: row.default_relay_id ?? null, dkimSelector: row.dkim_selector ?? null });
+const parseDnsRecords = (raw: string | null | undefined): DnsRecord[] => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as DnsRecord[]) : [];
+  } catch {
+    return [];
+  }
+};
+const mapDomain = (row: DomainRow): Domain => ({ id: row.id, domain: row.domain, status: row.status as Domain["status"], createdAt: row.created_at, defaultRelayId: row.default_relay_id ?? null, dkimSelector: row.dkim_selector ?? null, dnsRecords: parseDnsRecords(row.dns_records), providerRef: row.provider_ref ?? null, lastVerifiedAt: row.last_verified_at ?? null });
 const mapRelay = (row: RelayRow): RelayConfig => ({ id: row.id, name: row.name, provider: row.provider as RelayConfig["provider"], transport: row.transport as RelayConfig["transport"], endpoint: row.endpoint, region: row.region, poolName: row.pool_name, authSecretRef: row.auth_secret_ref, secretRef: row.secret_ref, maxMessagesPerSecond: row.max_messages_per_second, enabled: row.enabled === 1, createdAt: row.created_at, updatedAt: row.updated_at });
 const mapSuppression = (row: SuppressionRow): Suppression => ({ id: row.id, email: row.email, reason: row.reason as Suppression["reason"], source: row.source, detail: row.detail, expiresAt: row.expires_at, createdAt: row.created_at });
 const mapSendJob = (row: SendJobRow): SendJob => ({ id: row.id, campaignId: row.campaign_id, workspaceId: row.workspace_id, status: row.status as SendJob["status"], total: row.total, enqueued: row.enqueued, sent: row.sent, failed: row.failed, suppressed: row.suppressed, skipped: row.skipped, startedAt: row.started_at, completedAt: row.completed_at, createdAt: row.created_at, updatedAt: row.updated_at });
@@ -165,8 +179,8 @@ export class D1Store implements WorkspaceStore {
     const delivered = status === "sent" ? input.delivered ?? Math.floor(recipients * 0.99) : input.delivered ?? 0;
     const now = new Date().toISOString();
     const sentAt = status === "sent" ? now : status === "scheduled" ? new Date(Date.now() + 86400000).toISOString() : null;
-    const row = await this.database.prepare("INSERT INTO campaigns (name, subject, status, audience, recipients, delivered, opens, clicks, content, sent_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?) RETURNING *")
-      .bind(input.name, input.subject, status, input.audience ?? "All subscribers", recipients, delivered, input.content ?? "", sentAt, now, now)
+    const row = await this.database.prepare("INSERT INTO campaigns (name, subject, status, audience, recipients, delivered, opens, clicks, content, description, from_name, reply_to, tracking, sent_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *")
+      .bind(input.name, input.subject, status, input.audience ?? "All subscribers", recipients, delivered, input.content ?? "", input.description ?? "", input.fromName || null, input.replyTo || null, input.tracking ?? "project", sentAt, now, now)
       .first<CampaignRow>();
     if (!row) throw new Error("Unable to create campaign.");
     await this.logActivity("campaign", `${row.name} was ${status === "sent" ? "sent" : status === "scheduled" ? "scheduled" : "created"}`, status === "sent" ? `${delivered.toLocaleString()} emails delivered` : status === "scheduled" ? "Scheduled for tomorrow" : "Saved as a draft");
@@ -174,8 +188,8 @@ export class D1Store implements WorkspaceStore {
   }
 
   async updateCampaign(id: number, input: Partial<CampaignInput>) {
-    const columns: Record<string, string> = { name: "name", subject: "subject", audience: "audience", content: "content", status: "status", recipients: "recipients", delivered: "delivered" };
-    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string | number]>;
+    const columns: Record<string, string> = { name: "name", subject: "subject", audience: "audience", content: "content", description: "description", fromName: "from_name", replyTo: "reply_to", tracking: "tracking", status: "status", recipients: "recipients", delivered: "delivered" };
+    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined).map(([key, value]) => [key, key === "fromName" || key === "replyTo" ? value || null : value]) as Array<[string, string | number | null]>;
     const now = new Date().toISOString();
     if (!entries.length) {
       return this.getCampaignById(id);
@@ -325,8 +339,21 @@ export class D1Store implements WorkspaceStore {
     return mapDomain(row);
   }
 
-  async verifyDomain(id: number) {
-    const row = await this.database.prepare("UPDATE domains SET status = 'verified' WHERE id = ? RETURNING *").bind(id).first<DomainRow>();
+  async getDomain(id: number): Promise<Domain | null> {
+    const row = await this.database.prepare("SELECT * FROM domains WHERE id = ?").bind(id).first<DomainRow>();
+    return row ? mapDomain(row) : null;
+  }
+
+  async updateDomainVerification(id: number, patch: DomainVerificationPatch): Promise<Domain | null> {
+    const sets: string[] = [];
+    const values: Array<string | null> = [];
+    if (patch.status !== undefined) { sets.push("status = ?"); values.push(patch.status); }
+    if (patch.dnsRecords !== undefined) { sets.push("dns_records = ?"); values.push(JSON.stringify(patch.dnsRecords)); }
+    if (patch.providerRef !== undefined) { sets.push("provider_ref = ?"); values.push(patch.providerRef); }
+    if (patch.lastVerifiedAt !== undefined) { sets.push("last_verified_at = ?"); values.push(patch.lastVerifiedAt); }
+    if (patch.dkimSelector !== undefined) { sets.push("dkim_selector = ?"); values.push(patch.dkimSelector); }
+    if (sets.length === 0) return this.getDomain(id);
+    const row = await this.database.prepare(`UPDATE domains SET ${sets.join(", ")} WHERE id = ? RETURNING *`).bind(...values, id).first<DomainRow>();
     return row ? mapDomain(row) : null;
   }
 
@@ -406,13 +433,25 @@ export class D1Store implements WorkspaceStore {
   }
 
   async suppress(input: SuppressionInput): Promise<boolean> {
+    const email = input.email.toLowerCase();
+    // SQLite compares text, so keep one format: "YYYY-MM-DD HH:MM:SS" like datetime('now').
+    const expires = input.expiresAt ? new Date(input.expiresAt).toISOString().slice(0, 19).split("T").join(" ") : null;
+    // A permanent suppression is never overwritten. A temporary or lapsed one is replaced.
     const row = await this.database
       .prepare(
-        `INSERT OR IGNORE INTO suppressions (email, reason, source, detail, expires_at)
-         VALUES (?, ?, ?, ?, ?) RETURNING id`,
+        `INSERT INTO suppressions (email, reason, source, detail, expires_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(email) DO UPDATE SET reason = excluded.reason, source = excluded.source, detail = excluded.detail, expires_at = excluded.expires_at
+         WHERE suppressions.expires_at IS NOT NULL
+         RETURNING id`,
       )
-      .bind(input.email.toLowerCase(), input.reason, input.source, input.detail, input.expiresAt ?? null)
+      .bind(email, input.reason, input.source, input.detail, expires)
       .first<{ id: number }>();
+
+    const status = contactStatusForSuppression(input.reason, expires !== null);
+    if (status) {
+      await this.database.prepare("UPDATE contacts SET status = ? WHERE lower(email) = ? AND status IN ('subscribed', 'pending')").bind(status, email).run();
+    }
     return !!row;
   }
 
@@ -461,6 +500,14 @@ export class D1Store implements WorkspaceStore {
     const row = await this.database
       .prepare(`UPDATE send_jobs SET ${entries.map(([key]) => `${columns[key]} = ?`).join(", ")}, updated_at = datetime('now') WHERE id = ? RETURNING *`)
       .bind(...entries.map(([, value]) => value), id)
+      .first<SendJobRow>();
+    return row ? mapSendJob(row) : null;
+  }
+
+  async incrementSendJob(id: number, delta: { sent: number; failed: number; suppressed: number; skipped: number }): Promise<SendJob | null> {
+    const row = await this.database
+      .prepare("UPDATE send_jobs SET sent = sent + ?, failed = failed + ?, suppressed = suppressed + ?, skipped = skipped + ?, updated_at = datetime('now') WHERE id = ? RETURNING *")
+      .bind(delta.sent, delta.failed, delta.suppressed, delta.skipped, id)
       .first<SendJobRow>();
     return row ? mapSendJob(row) : null;
   }
@@ -569,6 +616,68 @@ export class D1Store implements WorkspaceStore {
   async getVerifiedDomain(): Promise<Domain | null> {
     const row = await this.database.prepare("SELECT * FROM domains WHERE status = 'verified' ORDER BY id ASC LIMIT 1").first<DomainRow>();
     return row ? mapDomain(row) : null;
+  }
+
+  // --- Delivery events ---
+  async recordBounceEvent(input: BounceEventInput): Promise<void> {
+    await this.database
+      .prepare(
+        `INSERT INTO bounce_events (provider, message_id, email, event_type, bounce_type, bounce_subtype, smtp_code, smtp_response, raw)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        input.provider,
+        input.messageId ?? null,
+        input.email.toLowerCase(),
+        input.eventType,
+        input.bounceType ?? null,
+        input.bounceSubtype ?? null,
+        input.smtpCode ?? null,
+        input.smtpResponse ? input.smtpResponse.slice(0, 1000) : null,
+        input.raw ? input.raw.slice(0, 4000) : null,
+      )
+      .run();
+  }
+
+  async recordSoftBounce(email: string, windowDays: number): Promise<number> {
+    const row = await this.database
+      .prepare(
+        `UPDATE contacts
+         SET soft_bounce_count = CASE WHEN last_soft_bounce_at IS NOT NULL AND last_soft_bounce_at > datetime('now', ?) THEN soft_bounce_count + 1 ELSE 1 END,
+             last_soft_bounce_at = datetime('now')
+         WHERE lower(email) = ? RETURNING soft_bounce_count`,
+      )
+      .bind(`-${Math.floor(windowDays)} days`, email.toLowerCase())
+      .first<{ soft_bounce_count: number }>();
+    return row?.soft_bounce_count ?? 0;
+  }
+
+  async resetSoftBounce(email: string): Promise<void> {
+    await this.database
+      .prepare("UPDATE contacts SET soft_bounce_count = 0, last_soft_bounce_at = NULL WHERE lower(email) = ? AND soft_bounce_count > 0")
+      .bind(email.toLowerCase())
+      .run();
+  }
+
+  async recordEmailEvent(input: EmailEventInput): Promise<boolean> {
+    const prior = await this.database
+      .prepare("SELECT 1 AS found FROM email_events WHERE campaign_id = ? AND contact_id = ? AND event_type = ? LIMIT 1")
+      .bind(input.campaignId, input.contactId, input.eventType)
+      .first<{ found: number }>();
+    await this.database
+      .prepare("INSERT INTO email_events (event_type, campaign_id, contact_id, message_id, url, user_agent) VALUES (?, ?, ?, ?, ?, ?)")
+      .bind(input.eventType, input.campaignId, input.contactId, input.messageId ?? null, input.url ?? null, input.userAgent ? input.userAgent.slice(0, 200) : null)
+      .run();
+    if (!prior) {
+      const column = input.eventType === "open" ? "opens" : "clicks";
+      await this.database.prepare(`UPDATE campaigns SET ${column} = ${column} + 1 WHERE id = ?`).bind(input.campaignId).run();
+    }
+    return !prior;
+  }
+
+  async purgeOldSendLogs(days: number): Promise<number> {
+    const result = await this.database.prepare("DELETE FROM send_log WHERE created_at < datetime('now', ?)").bind(`-${Math.floor(days)} days`).run();
+    return result.meta.changes ?? 0;
   }
 
   async resetProjectData() {

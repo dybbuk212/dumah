@@ -13,7 +13,3 @@ export function buildVerpReturnPath(campaignId: string | number, contactEmail: s
 export function buildUnsubscribeUrl(baseUrl: string, token: string): string {
   return `${baseUrl.replace(/\/$/, "")}/api/unsubscribe?t=${encodeURIComponent(token)}`;
 }
-
-export function buildUnsubscribeMailto(sendingDomain: string, token: string): string {
-  return `mailto:unsub+${encodeURIComponent(token)}@${sendingDomain}`;
-}

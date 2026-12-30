@@ -1,5 +1,5 @@
 import { getStore } from "@/lib/storage";
-import { parseId, readJsonBody, stringField } from "@/lib/validate";
+import { isValidEmail, parseId, readJsonBody, stringField } from "@/lib/validate";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function PATCH(request: Request, { params }: Context) {
   const parsed = await readJsonBody(request);
   if (!parsed.ok) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
 
-  const input: Record<string, string | number> = {};
+  const input: Record<string, string | number | null> = {};
   for (const key of ["name", "subject", "audience"] as const) {
     const value = stringField(parsed.body[key]);
     if (value === "") continue;
@@ -30,6 +30,16 @@ export async function PATCH(request: Request, { params }: Context) {
     }
     input.content = parsed.body.content;
   }
+  for (const key of ["description", "fromName", "replyTo"] as const) {
+    // Present-but-empty clears the override, so these are not skipped like the fields above.
+    if (typeof parsed.body[key] !== "string") continue;
+    const value = parsed.body[key].trim();
+    if (value.length > (key === "description" ? 500 : 100) || (key === "replyTo" && value !== "" && !isValidEmail(value.toLowerCase()))) {
+      return NextResponse.json({ error: `${key} is not valid.` }, { status: 400 });
+    }
+    input[key] = key === "replyTo" ? value.toLowerCase() : value;
+  }
+  if (["project", "always", "never"].includes(String(parsed.body.tracking))) input.tracking = String(parsed.body.tracking);
   for (const key of ["recipients", "delivered", "opens", "clicks"] as const) {
     const value = parsed.body[key];
     if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;

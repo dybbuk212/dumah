@@ -35,10 +35,13 @@
     // Auth is on. If BOTH secrets below are missing, every page 401s.
     "DUMAH_REQUIRE_AUTH": "false"
   },
+  "triggers": { "crons": ["0 3 * * *"] },
   "observability": { "enabled": true }
   // ============================================================
   // Secrets — set with `npx wrangler secret put <NAME>`
   // ============================================================
+  // APP_BASE_URL             (optional) public origin, e.g. https://dumah.example.com. Defaults to the origin of the request that starts a send.
+  // POSTMARK_ACCOUNT_TOKEN   (optional) Postmark Account API token, to verify domains. Name it as the relay's second secret.
   // DUMAH_API_KEY             admin password + bearer token for the API
   // DUMAH_SESSION_SECRET      HMAC key for session cookies (32+ chars)
   // UNSUB_SECRET              HMAC key for one-click unsubscribe tokens

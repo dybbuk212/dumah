@@ -167,12 +167,27 @@ export function SettingsView({
   async function addDomain(event: React.FormEvent) {
     event.preventDefault();
     try {
-      await apiRequest("/api/domains", { method: "POST", body: JSON.stringify({ domain: newDomain }) });
+      const created = (await apiRequest("/api/domains", { method: "POST", body: JSON.stringify({ domain: newDomain }) })) as { detail?: string };
       await onRefresh();
       setNewDomain("");
-      notify("Domain saved as pending.");
+      notify(created.detail ?? "Domain added.");
     } catch (error) {
       notify((error as Error).message, "error");
+    }
+  }
+
+  const [verifyingDomain, setVerifyingDomain] = useState<number | null>(null);
+
+  async function verifyDomain(id: number) {
+    setVerifyingDomain(id);
+    try {
+      const result = (await apiRequest(`/api/domains/${id}/verify`, { method: "POST" })) as { status: string; detail?: string };
+      await onRefresh();
+      notify(result.detail ?? (result.status === "verified" ? "Domain verified." : "Still waiting for DNS."), result.status === "verified" ? "success" : "error");
+    } catch (error) {
+      notify((error as Error).message, "error");
+    } finally {
+      setVerifyingDomain(null);
     }
   }
 
@@ -431,13 +446,13 @@ export function SettingsView({
             <>
               <form className="panel" onSubmit={addDomain}>
                 <div className="panel-body" style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-                  <label className="field" style={{ flex: 1, minWidth: 240 }}>Add a domain<input className="input" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder="mail.example.com" autoComplete="off" /><span className="help">Saved as pending until an email provider is connected.</span></label>
+                  <label className="field" style={{ flex: 1, minWidth: 240 }}>Add a domain<input className="input" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder="mail.example.com" autoComplete="off" /><span className="help">Needs a relay first (Settings → SMTP) so Dumah knows which provider to verify with.</span></label>
                   <button type="submit" className="btn btn-primary" disabled={!newDomain.trim()}><Plus size={14} />Add domain</button>
                 </div>
               </form>
 
               {data.domains.length === 0 && (
-                <div className="panel empty"><div className="empty-icon"><Globe size={19} strokeWidth={1.6} /></div><h3>No domains yet</h3><p>Record the domain you plan to send from.</p></div>
+                <div className="panel empty"><div className="empty-icon"><Globe size={19} strokeWidth={1.6} /></div><h3>No domains yet</h3><p>Dumah asks your provider for the DNS records, then you add them at your DNS host.</p></div>
               )}
 
               {data.domains.map((domain) => (
@@ -445,13 +460,39 @@ export function SettingsView({
                   <div className="panel-header">
                     <div>
                       <h2 className="panel-title">{domain.domain}</h2>
-                      <p className="panel-sub">DNS records and verification will come from your email provider, which isn&rsquo;t connected yet.</p>
+                      <p className="panel-sub">
+                        {domain.status === "verified"
+                          ? `Verified${domain.lastVerifiedAt ? ` ${new Date(domain.lastVerifiedAt).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}. You can send from this domain.`
+                          : domain.dnsRecords.length > 0
+                            ? "Add these records at your DNS provider, then press Verify. DNS changes can take a few hours."
+                            : "Press Verify to get the DNS records for this domain."}
+                      </p>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <StatusPill status={domain.status} />
+                      <button className="btn btn-primary btn-sm" disabled={verifyingDomain === domain.id} onClick={() => verifyDomain(domain.id)}><Check size={13} />{verifyingDomain === domain.id ? "Checking…" : domain.status === "verified" ? "Re-check" : "Verify"}</button>
                       <button className="icon-btn" aria-label={`Delete ${domain.domain}`} onClick={() => deleteDomain(domain.id)}><Trash2 size={14} /></button>
                     </div>
                   </div>
+                  {domain.dnsRecords.length > 0 && (
+                    <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                      {domain.dnsRecords.map((record) => (
+                        <div key={`${record.type}-${record.name}`} className="dns-row">
+                          <span className="pill" style={{ minWidth: 52, justifyContent: "center" }}>{record.type}</span>
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <code>{record.name}</code>
+                            <br />
+                            <code style={{ color: "#7f7f7f", wordBreak: "break-all" }}>{record.value}</code>
+                          </div>
+                          <span className={classNames("pill", record.status === "verified" ? "pill-verified" : record.status === "failed" ? "pill-failed" : "pill-pending")}>
+                            {record.purpose === "DMARC" ? "DMARC" : record.purpose === "SPF" ? "SPF" : record.purpose === "DKIM" ? "DKIM" : record.purpose === "RETURN_PATH" ? "Return path" : "Other"}
+                            {record.optional ? " · optional" : ""}
+                          </span>
+                          <button className="icon-btn" aria-label="Copy record value" onClick={() => copy(record.value, "DNS record", notify)}><Copy size={13} /></button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </section>
               ))}
             </>

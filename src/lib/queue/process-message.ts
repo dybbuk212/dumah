@@ -7,6 +7,7 @@ import type {
   SendQueueMessage,
   WorkspaceSettings,
 } from "@/lib/types";
+import { applyBounce, classifySendError } from "@/lib/hygiene/bounces";
 import { sendCampaignEmail } from "@/lib/mail/send";
 import { mintUnsubscribeToken } from "@/lib/mail/unsub-token";
 import { getStore } from "@/lib/storage";
@@ -22,6 +23,13 @@ export type BatchCache = {
   campaigns: Map<number, Campaign | null>;
   contacts: Map<number, Contact | null>;
 };
+
+/** A campaign can force tracking on or off; otherwise the workspace setting decides. */
+export function trackingEnabled(campaign: string | undefined, workspace: string): boolean {
+  if (campaign === "never") return false;
+  if (campaign === "always") return true;
+  return workspace !== "disabled";
+}
 
 export function createBatchCache(): BatchCache {
   return { campaigns: new Map(), contacts: new Map() };
@@ -51,6 +59,7 @@ export async function processOne(msg: SendQueueMessage, env: QueueEnv, cache: Ba
     return { outcome: "skipped", jobId: msg.jobId };
   }
 
+  let retryOfFailure = false;
   const claimed = await store.claimSendLog({
     campaignId: msg.campaignId,
     contactId: msg.contactId,
@@ -60,6 +69,7 @@ export async function processOne(msg: SendQueueMessage, env: QueueEnv, cache: Ba
 
   if (!claimed) {
     const existing = await store.getSendLog(msg.campaignId, msg.contactId, msg.jobId);
+    retryOfFailure = existing?.status === "failed";
     if (existing?.status === "sent") return { outcome: "sent", jobId: msg.jobId };
     if (existing?.status === "suppressed") return { outcome: "suppressed", jobId: msg.jobId };
     if (existing?.status === "skipped") return { outcome: "skipped", jobId: msg.jobId };
@@ -113,8 +123,17 @@ export async function processOne(msg: SendQueueMessage, env: QueueEnv, cache: Ba
 
   try {
     const unsubscribeToken = await mintUnsubscribeToken(campaign.id, contact.id, env.UNSUB_SECRET);
+    const baseUrl = msg.baseUrl ?? (typeof env.APP_BASE_URL === "string" ? env.APP_BASE_URL : "");
     const result = await sendCampaignEmail(
-      { campaign, contact, settings, workspaceId: String(settings.id), unsubscribeToken },
+      {
+        campaign,
+        contact,
+        settings,
+        workspaceId: String(settings.id),
+        unsubscribeToken,
+        baseUrl,
+        tracking: trackingEnabled(campaign.tracking, settings.emailTracking) ? { secret: env.UNSUB_SECRET, opens: true, clicks: true } : undefined,
+      },
       {
         relays,
         settings,
@@ -134,26 +153,35 @@ export async function processOne(msg: SendQueueMessage, env: QueueEnv, cache: Ba
       relayId: result.relayId,
       provider: result.provider,
     });
+    // A delivered message ends any run of soft bounces.
+    await store.resetSoftBounce(contact.email);
     return { outcome: "sent", jobId: msg.jobId };
   } catch (error) {
     const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    if (isHardBounceError(message)) {
-      await store.suppress({
-        email: contact.email.toLowerCase(),
-        reason: "hard_bounce",
-        source: "provider_send_error",
-        detail: message.slice(0, 500),
-      });
-      await store.completeSendLog({
-        campaignId: msg.campaignId,
-        contactId: msg.contactId,
-        jobId: msg.jobId,
+    const kind = classifySendError(message);
+
+    // Only the first failure of a message counts. Queue retries of it must not be counted again.
+    if (kind !== "other" && !retryOfFailure) {
+      const outcome = await applyBounce(store, {
+        provider: "send_error",
         email: contact.email,
-        status: "suppressed",
-        error: message.slice(0, 500),
+        eventType: "bounce",
+        bounceType: kind === "hard" ? "permanent" : "transient",
+        smtpResponse: message.slice(0, 500),
       });
-      return { outcome: "suppressed", jobId: msg.jobId };
+      if (outcome === "suppressed" || outcome === "soft_suppressed") {
+        await store.completeSendLog({
+          campaignId: msg.campaignId,
+          contactId: msg.contactId,
+          jobId: msg.jobId,
+          email: contact.email,
+          status: "suppressed",
+          error: message.slice(0, 500),
+        });
+        return { outcome: "suppressed", jobId: msg.jobId };
+      }
     }
+
     await store.completeSendLog({
       campaignId: msg.campaignId,
       contactId: msg.contactId,
@@ -184,8 +212,4 @@ async function loadContext(campaignId: number, contactId: number, store: Workspa
 
   if (!campaign || !contact || !cache.settings || !cache.domain) return null;
   return { campaign, contact, settings: cache.settings, domain: cache.domain, relays: cache.relays ?? [] };
-}
-
-function isHardBounceError(message: string): boolean {
-  return /5\.\d\.\d|550|551|552|553|554|user unknown|no such user|does not exist|address rejected|mailbox not found/i.test(message);
 }

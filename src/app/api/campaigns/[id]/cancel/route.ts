@@ -17,5 +17,7 @@ export async function POST(_request: NextRequest, context: { params: Promise<{ i
   }
 
   await store.updateSendJob(job.id, { status: "cancelled", completedAt: new Date().toISOString() });
+  // Otherwise the campaign would show "active" forever.
+  await store.updateCampaign(campaignId, { status: "draft" });
   return NextResponse.json({ ok: true });
 }

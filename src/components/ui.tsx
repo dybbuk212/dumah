@@ -27,6 +27,8 @@ export function StatusPill({ status }: { status: string }) {
     paused: "Paused",
     subscribed: "Subscribed",
     unsubscribed: "Unsubscribed",
+    bounced: "Bounced",
+    complained: "Complained",
     pending: "Pending",
     verified: "Verified",
     invited: "Invited",

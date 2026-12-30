@@ -92,3 +92,55 @@ describe("when sign-in is required", () => {
     expect((await visit("/api/data", { authorization: "Bearer a-real-password" })).status).toBe(200);
   });
 });
+
+describe("credential rules", () => {
+  const visit = (headers: Record<string, string>) => middleware(new NextRequest("http://localhost/api/data", { headers }));
+  const configure = (password: string, secret: string) => {
+    vi.stubEnv("DUMAH_REQUIRE_AUTH", "true");
+    vi.stubEnv("DUMAH_API_KEY", password);
+    vi.stubEnv("DUMAH_ADMIN_PASSWORD", "");
+    vi.stubEnv("DUMAH_SESSION_SECRET", secret);
+  };
+  const attempt = (password: string, url = "http://localhost/api/auth/login", headers: Record<string, string> = {}) =>
+    login(new NextRequest(url, { method: "POST", headers, body: JSON.stringify({ password }) }));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("refuses to sign anyone in when the password or secret is too short", async () => {
+    configure("short", "x".repeat(40));
+    expect((await attempt("short")).status).toBe(503);
+    configure("a-long-enough-password", "short-secret");
+    expect((await attempt("a-long-enough-password")).status).toBe(503);
+  });
+
+  it("does not accept a short bearer token", async () => {
+    configure("short", "x".repeat(40));
+    expect((await visit({ authorization: "Bearer short" })).status).toBe(401);
+  });
+
+  it("does not accept a session cookie signed with a short secret", async () => {
+    configure("a-long-enough-password", "tiny");
+    const { cookie } = await mintSessionCookie("tiny", "admin");
+    expect((await visit({ cookie: `dumah_session=${cookie}` })).status).toBe(401);
+  });
+
+  it("rejects an over-long password instead of truncating it", async () => {
+    const password = "p".repeat(300);
+    configure(password, "x".repeat(40));
+    expect((await attempt(password)).status).toBe(401);
+  });
+
+  it("marks the session cookie Secure over https, including behind a proxy", async () => {
+    configure("a-long-enough-password", "x".repeat(40));
+    const direct = await attempt("a-long-enough-password", "https://dumah.example.com/api/auth/login");
+    expect(direct.headers.get("set-cookie")).toMatch(/;\s*Secure/i);
+    const proxied = await attempt("a-long-enough-password", "http://localhost/api/auth/login", { "x-forwarded-proto": "https" });
+    expect(proxied.headers.get("set-cookie")).toMatch(/;\s*Secure/i);
+  });
+
+  it("signs in with the right password and sets an HttpOnly cookie", async () => {
+    configure("a-long-enough-password", "x".repeat(40));
+    const response = await attempt("a-long-enough-password");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("set-cookie")).toMatch(/HttpOnly/i);
+  });
+});

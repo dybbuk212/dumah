@@ -40,6 +40,17 @@ export function makeStore() {
     deleteDomain: vi.fn(),
     resetProjectData: vi.fn(),
     deleteProject: vi.fn(),
+    listRelays: vi.fn(),
+    suppress: vi.fn(),
+    filterSuppressed: vi.fn(),
+    recordBounceEvent: vi.fn(),
+    recordSoftBounce: vi.fn(),
+    resetSoftBounce: vi.fn(),
+    recordEmailEvent: vi.fn(),
+    purgeOldSendLogs: vi.fn(),
+    getDomain: vi.fn(),
+    updateDomainVerification: vi.fn(),
+    incrementSendJob: vi.fn(),
   };
 }
 

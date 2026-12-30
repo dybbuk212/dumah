@@ -11,6 +11,12 @@ export type Campaign = {
   opens: number;
   clicks: number;
   content: string;
+  description: string;
+  /** Overrides the workspace sender name for this campaign. null = use the workspace setting. */
+  fromName: string | null;
+  replyTo: string | null;
+  /** "project" follows Settings → Email tracking; "always" and "never" override it. */
+  tracking: "project" | "always" | "never";
   sentAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -21,7 +27,7 @@ export type Contact = {
   email: string;
   firstName: string;
   lastName: string;
-  status: "subscribed" | "unsubscribed" | "pending";
+  status: "subscribed" | "unsubscribed" | "pending" | "bounced" | "complained";
   segment: string;
   createdAt: string;
   lastActiveAt: string;
@@ -126,6 +132,19 @@ export type Domain = {
   createdAt: string;
   defaultRelayId: number | null;
   dkimSelector: string | null;
+  dnsRecords: DnsRecord[];
+  providerRef: string | null;
+  lastVerifiedAt: string | null;
+};
+
+export type DnsRecord = {
+  type: "TXT" | "CNAME" | "MX";
+  name: string;
+  value: string;
+  purpose: "SPF" | "DKIM" | "DMARC" | "RETURN_PATH" | "OTHER";
+  status?: "verified" | "pending" | "failed";
+  optional?: boolean;
+  priority?: number;
 };
 
 export type DashboardData = {
@@ -261,4 +280,6 @@ export type SendQueueMessage = {
   workspaceId: number;
   enqueuedAt: number;
   idempotencyKey: string;
+  /** Public origin of the app, captured when the send was started. Used for unsubscribe and tracking links. */
+  baseUrl?: string;
 };

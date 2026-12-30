@@ -1,10 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, adminPassword, authRequired, constantTimeEqual, sessionSecret, verifySessionCookie } from "@/lib/auth/session";
+import { MIN_PASSWORD_LENGTH, MIN_SECRET_LENGTH, SESSION_COOKIE, adminPassword, authRequired, constantTimeEqual, sessionSecret, verifySessionCookie } from "@/lib/auth/session";
 
 // middleware.ts (not proxy.ts) on purpose: the Cloudflare adapter fully
 // supports it, while proxy.ts support is still experimental.
 const PUBLIC_API = new Set(["/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/unsubscribe"]);
 const WEBHOOK_PREFIX = "/api/webhooks/";
+// Opened from inside recipients' mail clients, so these cannot require a session.
+const TRACK_PREFIX = "/api/track/";
 const LOGIN_PATH = "/login";
 
 export const config = {
@@ -20,7 +22,7 @@ export async function middleware(request: NextRequest): Promise<NextResponse> {
   }
   if (pathname === LOGIN_PATH) return NextResponse.next();
   if (PUBLIC_API.has(pathname)) return NextResponse.next();
-  if (pathname.startsWith(WEBHOOK_PREFIX)) return NextResponse.next();
+  if (pathname.startsWith(WEBHOOK_PREFIX) || pathname.startsWith(TRACK_PREFIX)) return NextResponse.next();
 
   if (await isAuthorized(request)) return NextResponse.next();
 
@@ -44,11 +46,11 @@ async function isAuthorized(request: NextRequest): Promise<boolean> {
       const provided = rest.join(" ").trim();
       // DUMAH_API_KEY is the current name; DUMAH_ADMIN_PASSWORD still works.
       const expected = adminPassword();
-      if (expected && (await constantTimeEqual(provided, expected))) return true;
+      if (expected.length >= MIN_PASSWORD_LENGTH && (await constantTimeEqual(provided, expected))) return true;
     }
   }
 
   const cookie = request.cookies.get(SESSION_COOKIE)?.value;
   const secret = sessionSecret();
-  return Boolean(cookie && secret && (await verifySessionCookie(cookie, secret)));
+  return Boolean(cookie && secret.length >= MIN_SECRET_LENGTH && (await verifySessionCookie(cookie, secret)));
 }

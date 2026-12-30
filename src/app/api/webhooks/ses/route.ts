@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { applyBounce } from "@/lib/hygiene/bounces";
 import { getStore } from "@/lib/storage";
 import { verifySnsEnvelope, type SnsEnvelope } from "@/lib/auth/sns-verify";
 
@@ -41,27 +42,32 @@ export async function POST(request: NextRequest) {
     };
   };
 
-  const email =
-    message.bounce?.bouncedRecipients?.[0]?.emailAddress ?? message.complaint?.complainedRecipients?.[0]?.emailAddress;
+  const recipient = message.bounce?.bouncedRecipients?.[0];
+  const email = recipient?.emailAddress ?? message.complaint?.complainedRecipients?.[0]?.emailAddress;
   if (!email) return NextResponse.json({ ok: true });
 
   const store = await getStore();
-  const lower = email.toLowerCase();
-
-  if (message.eventType === "Bounce" && message.bounce?.bounceType === "Permanent") {
-    const recipient = message.bounce.bouncedRecipients?.[0];
-    await store.suppress({
-      email: lower,
-      reason: "hard_bounce",
-      source: "ses",
-      detail: `${recipient?.status ?? ""} ${recipient?.diagnosticCode ?? ""}`.trim().slice(0, 500),
+  if (message.eventType === "Bounce") {
+    const kind = message.bounce?.bounceType;
+    await applyBounce(store, {
+      provider: "ses",
+      messageId: message.mail?.messageId,
+      email,
+      eventType: "bounce",
+      bounceType: kind === "Permanent" ? "permanent" : kind === "Transient" ? "transient" : "undetermined",
+      bounceSubtype: message.bounce?.bounceSubType,
+      smtpCode: recipient?.status,
+      smtpResponse: recipient?.diagnosticCode,
+      raw: raw,
     });
   } else if (message.eventType === "Complaint") {
-    await store.suppress({
-      email: lower,
-      reason: "complaint",
-      source: "ses",
-      detail: message.complaint?.complaintFeedbackType ?? "FBL",
+    await applyBounce(store, {
+      provider: "ses",
+      messageId: message.mail?.messageId,
+      email,
+      eventType: "complaint",
+      smtpResponse: message.complaint?.complaintFeedbackType ?? "FBL",
+      raw: raw,
     });
   }
 

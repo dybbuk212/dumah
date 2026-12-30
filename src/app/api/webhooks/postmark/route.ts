@@ -1,49 +1,49 @@
-import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextResponse, type NextRequest } from "next/server";
+import { readEnv } from "@/lib/env";
+import { applyBounce } from "@/lib/hygiene/bounces";
 import { getStore } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
+
+const PERMANENT = new Set(["HardBounce", "BadEmailAddress"]);
+const TRANSIENT = new Set(["Transient", "SoftBounce", "DnsError"]);
 
 /**
  * Postmark webhooks are authenticated with a shared secret in the URL query
  * (?t=...), which is the only mechanism Postmark offers.
  */
 export async function POST(request: NextRequest) {
-  let secret: string | undefined;
-  try {
-    const { env } = getCloudflareContext();
-    secret = (env as { POSTMARK_WEBHOOK_SECRET?: string }).POSTMARK_WEBHOOK_SECRET;
-  } catch {
-    secret = process.env.POSTMARK_WEBHOOK_SECRET;
-  }
-
-  const provided = request.nextUrl.searchParams.get("t");
-  if (!secret || provided !== secret) {
+  const secret = readEnv("POSTMARK_WEBHOOK_SECRET");
+  if (!secret || request.nextUrl.searchParams.get("t") !== secret) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const body = (await request.json().catch(() => null)) as {
-    RecordType?: string;
-    Type?: string;
-    Email?: string;
-    Description?: string;
-  } | null;
-  if (!body) return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
-
-  const email = String(body.Email ?? "").toLowerCase();
-  if (!email) return NextResponse.json({ ok: true });
+  const raw = await request.text();
+  let body: { RecordType?: string; Type?: string; Email?: string; Description?: string; MessageID?: string; Details?: string; TypeCode?: number } | null;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const email = String(body?.Email ?? "");
+  if (!body || !email) return NextResponse.json({ ok: true });
 
   const store = await getStore();
-  if (body.RecordType === "Bounce" && body.Type === "HardBounce") {
-    await store.suppress({
+  if (body.RecordType === "SpamComplaint") {
+    await applyBounce(store, { provider: "postmark", messageId: body.MessageID, email, eventType: "complaint", smtpResponse: "Postmark SpamComplaint", raw });
+  } else if (body.RecordType === "Bounce") {
+    const type = body.Type ?? "";
+    await applyBounce(store, {
+      provider: "postmark",
+      messageId: body.MessageID,
       email,
-      reason: "hard_bounce",
-      source: "postmark",
-      detail: String(body.Description ?? "").slice(0, 500),
+      eventType: "bounce",
+      bounceType: PERMANENT.has(type) ? "permanent" : TRANSIENT.has(type) ? "transient" : "undetermined",
+      bounceSubtype: type,
+      smtpCode: body.TypeCode === undefined ? undefined : String(body.TypeCode),
+      smtpResponse: body.Description ?? body.Details,
+      raw,
     });
-  } else if (body.RecordType === "SpamComplaint") {
-    await store.suppress({ email, reason: "complaint", source: "postmark", detail: "Postmark SpamComplaint" });
   }
-
   return NextResponse.json({ ok: true });
 }

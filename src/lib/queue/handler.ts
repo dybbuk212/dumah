@@ -3,6 +3,9 @@ import type { SendQueueMessage } from "@/lib/types";
 import { getStore } from "@/lib/storage";
 import { createBatchCache, processOne, type QueueEnv } from "./process-message";
 
+/** 1 first try + max_retries (3) in wrangler.jsonc. Keep the two in step. */
+export const MAX_ATTEMPTS = 4;
+
 type JobDelta = { sent: number; failed: number; suppressed: number; skipped: number };
 
 export async function handleSendQueue(batch: MessageBatch<SendQueueMessage>, env: QueueEnv): Promise<void> {
@@ -21,41 +24,44 @@ export async function handleSendQueue(batch: MessageBatch<SendQueueMessage>, env
       }
       message.ack();
     } catch (error) {
-      console.error(`[queue] msg=${message.id} err=${String(error).slice(0, 200)}`);
-      message.retry();
+      console.error(`[queue] msg=${message.id} attempt=${message.attempts} err=${String(error).slice(0, 200)}`);
+      if (message.attempts >= MAX_ATTEMPTS) {
+        // Out of retries. The reason is already in send_log, so count it as failed and stop,
+        // otherwise the job would wait for this recipient forever.
+        const delta = deltas.get(message.body.jobId) ?? { sent: 0, failed: 0, suppressed: 0, skipped: 0 };
+        delta.failed += 1;
+        deltas.set(message.body.jobId, delta);
+        message.ack();
+      } else {
+        // 15s, 30s, 60s: gives a full mailbox or a short provider outage time to clear.
+        message.retry({ delaySeconds: 15 * 2 ** (message.attempts - 1) });
+      }
     }
   }
 
   for (const [jobId, delta] of deltas) {
     try {
-      await flushCounters(env, jobId, delta);
+      await finishIfDone(env, jobId, delta);
     } catch (error) {
       console.error(`[queue] counter flush job=${jobId}`, error);
     }
   }
 }
 
-async function flushCounters(env: QueueEnv, jobId: number, delta: JobDelta): Promise<void> {
+async function finishIfDone(env: QueueEnv, jobId: number, delta: JobDelta): Promise<void> {
   const store = await getStore(env);
-  const job = await store.getSendJob(jobId);
+  // One atomic statement: five consumers can report into the same job at once.
+  const job = await store.incrementSendJob(jobId, delta);
   if (!job) return;
 
-  const next = {
-    sent: job.sent + delta.sent,
-    failed: job.failed + delta.failed,
-    suppressed: job.suppressed + delta.suppressed,
-    skipped: job.skipped + delta.skipped,
-  };
-  const done = next.sent + next.failed + next.suppressed + next.skipped;
-  const status = done >= job.total ? (next.failed > 0 ? "partial" : "sent") : "sending";
+  const done = job.sent + job.failed + job.suppressed + job.skipped;
+  if (done < job.total) return;
 
-  await store.updateSendJob(jobId, {
-    ...next,
-    status,
-    ...(status !== "sending" ? { completedAt: new Date().toISOString() } : {}),
-  });
+  // A cancelled job keeps its status; in-flight messages still report in after the cancel.
+  if (job.status === "cancelled") return;
 
-  if (status === "sent" || status === "partial") {
-    await store.updateCampaign(job.campaignId, { status: "sent" });
-  }
+  const status = job.sent === 0 ? "failed" : job.failed > 0 ? "partial" : "sent";
+  await store.updateSendJob(jobId, { status, completedAt: new Date().toISOString() });
+  // Nothing was delivered, so the campaign goes back to draft instead of claiming it was sent.
+  await store.updateCampaign(job.campaignId, { status: status === "failed" ? "draft" : "sent" });
 }

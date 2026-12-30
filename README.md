@@ -120,11 +120,38 @@ A new database is empty apart from settings and starter templates. For sample re
 
 ### Sending
 
-1. Add a relay in **Settings → SMTP** (SES, Postmark, Resend, or an HTTPS bridge to a VPS that can reach port 25).
-2. Set the credential it names as a Worker secret (`npx wrangler secret put SES_ACCESS_KEY_ID`, etc.).
-3. Verify a sending domain, then use **Send** on a campaign.
+1. **Add a relay** in **Settings → SMTP** (SES, Postmark, Resend, or an HTTPS bridge to a VPS that can reach port 25) and set the secrets it names (`npx wrangler secret put SES_ACCESS_KEY_ID`, …).
+2. **Add and verify a domain** in **Settings → Domains**. Dumah asks the relay's provider for the DNS records and shows them; add them at your DNS host and press **Verify**. A domain only becomes *verified* when the provider (or DNS, for your own server) confirms it.
+3. Press **Send** on a campaign. Sending is refused with a clear message until a verified domain and an enabled relay exist, and when the audience is not a real segment.
 
-Sending is HTTPS-only from Workers — port 25 is not reachable, so PowerMTA is only usable through the bridge.
+| Relay | How verification works | Extra secret |
+| --- | --- | --- |
+| Amazon SES | `POST/GET /v2/email/identities` (DKIM tokens) | none |
+| Postmark | Domains API (DKIM + return-path CNAME) | **Account** API token, named as the relay's second secret (e.g. `POSTMARK_ACCOUNT_TOKEN`) |
+| Resend | Domains API | a **full-access** key, not sending-only |
+| Own server (bridge) | DNS lookup over HTTPS for SPF, DKIM (`dumah` selector) and DMARC | none |
+
+> The three provider integrations follow each provider's published API and are covered by unit tests with mocked responses. They have **not** been run against live accounts, so check the first domain you add.
+
+Sending is HTTPS-only from Workers (port 25 is not reachable), so PowerMTA is only usable through the bridge.
+
+`APP_BASE_URL` (optional) is the public origin used in unsubscribe and tracking links. If it is not set, the origin of the request that pressed **Send** is used.
+
+### Bounces, soft bounces and suppression
+
+Every bounce or complaint is stored in `bounce_events`, then acted on:
+
+- **Permanent bounce or complaint:** suppressed for good, and the contact shows `bounced` / `complained`.
+- **Transient bounce** (mailbox full, 4xx): counted. The third within 30 days suppresses the address for 30 days. A delivered message resets the count.
+- Provider outages and configuration errors never suppress anyone.
+
+### Open and click tracking
+
+Opens use a 1×1 pixel and clicks use a redirect, both on your own origin. Tracking can be switched off in **Settings → General → Email tracking**. The destination of a click link is inside the signed token, so the redirect cannot be pointed at another site. Opens are approximate: Apple Mail Privacy Protection and image proxies load pixels automatically. Tell your recipients you track, as privacy law may require.
+
+### Protecting the login
+
+The login route has a 400 ms delay on wrong passwords, nothing more. Add a rate-limit rule in Cloudflare: **Security → WAF → Rate limiting rules → Create rule**, expression `(http.request.uri.path eq "/api/auth/login")`, 10 requests per 1 minute per IP, action Block for 1 hour. Or put Cloudflare Access in front of the whole app.
 
 ### Webhooks
 
@@ -134,7 +161,7 @@ Sending is HTTPS-only from Workers — port 25 is not reachable, so PowerMTA is 
 | Postmark | `/api/webhooks/postmark?t=<secret>` | shared secret in the URL |
 | Resend | `/api/webhooks/resend` | Svix signature (verified) |
 
-Hard bounces and complaints suppress the address automatically.
+Every event is logged first, then acted on as described above.
 
 ## Git and CI
 
@@ -179,23 +206,27 @@ public/                Dumah brand assets
 - `PATCH /api/settings` — update workspace settings
 - `POST /api/campaigns/:id/preflight` — recipient counts, suppression and verification check
 - `POST /api/campaigns/:id/send` — create a send job and enqueue recipients
-- `GET /api/campaigns/:id/progress` — send job progress
+- `GET /api/campaigns/:id/progress` — `{ progress }`, or `{ progress: null }` before any send
 - `POST /api/campaigns/:id/cancel` — cancel a running send job
 - `POST /api/relays` / `PATCH|DELETE /api/relays/:id` — manage relays
 - `POST /api/webhooks/ses|postmark|resend` — bounce and complaint ingestion
-- `POST /api/unsubscribe?t=` — one-click unsubscribe (RFC 8058)
+- `GET /api/unsubscribe?t=` — the page a person sees; `POST` is the one-click unsubscribe (RFC 8058)
+- `POST /api/domains` / `POST /api/domains/:id/verify` — add a domain and check it with the provider
+- `GET /api/track/open/:token`, `GET /api/track/click/:token` — open pixel and click redirect
 - `GET /api/auth/me` — whether the caller is signed in
 
 ## What is not connected yet
 
-- **Domain verification.** Domains stay pending until a provider confirms them; SPF/DKIM/DMARC records are set in your DNS zone and provider console.
-- **Soft-bounce promotion.** Transient bounces are logged in `send_log` but do not auto-suppress after N consecutive failures.
-- **Rate limiting on `/api/auth/login`.** There is a 400 ms delay on failed attempts. Add a Cloudflare rate-limiting rule for that path, or put Cloudflare Access in front.
-- **Address verification (Sharmota).** Preflight skips it unless `SHARMOTA_API_URL` is set. Mode B (SMTP RCPT) needs a VPS with port 25.
-- **API-key authentication and public event tracking.** Keys can be issued but no route accepts them yet.
-- **Roles.** There is a single admin password; team roles are a record only.
-- **Sign-in.** Off when no password is configured (local and preview). Always on for Cloudflare, because `wrangler.jsonc` sets `DUMAH_REQUIRE_AUTH` to `true`.
-- Campaign type, description, sender fields and tracking choice are not saved yet.
+- **Provider verification against live accounts.** Implemented and unit-tested with mocked responses only (see above).
+- **API-key authentication.** Keys can be issued and are stored as hashes, but no route accepts them yet; only the admin password works.
+- **Multiple users and roles.** There is one admin password. The Team page is a record only; invitations send no email and roles are not enforced.
+- **Campaign type, description, sender override and per-campaign tracking switches.** The form shows them but they are not saved yet. Sender comes from Settings; tracking is workspace-wide.
+- **Per-relay rate limits.** `maxMessagesPerSecond` is stored but not enforced; throughput is capped only by the queue's batch size and concurrency.
+- **Failed-message inbox.** Failures are recorded in `send_log` and counted on the job. There is no screen for them or a replay button.
+- **Server-side CSV import and global search.** Import runs in the browser one contact at a time, and search filters what is already loaded.
+- **Notifications.** The bell lists recent activity; nothing generates alerts (for example a rising complaint rate).
+- **Sharmota Mode B (SMTP probing).** Needs a VPS with port 25; preflight skips verification unless `SHARMOTA_API_URL` is set.
+- **Billing, 2FA, SMTP relay server.** Not available.
 
 ## Attribution
 

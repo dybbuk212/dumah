@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 const sample = (): DashboardData => ({
-  campaigns: [{ id: 1, name: "n", subject: "s", status: "draft", audience: "a", recipients: 0, delivered: 0, opens: 0, clicks: 0, content: "", sentAt: null, createdAt: "", updatedAt: "" }],
+  campaigns: [{ id: 1, name: "n", subject: "s", status: "draft", audience: "a", recipients: 0, delivered: 0, opens: 0, clicks: 0, content: "", description: "", fromName: null, replyTo: null, tracking: "project", sentAt: null, createdAt: "", updatedAt: "" }],
   contacts: [],
   workflows: [],
   templates: [],

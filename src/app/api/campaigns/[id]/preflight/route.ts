@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { resolveAudience } from "@/lib/segments/resolve";
 import { getStore } from "@/lib/storage";
 import { parseId } from "@/lib/validate";
 import { checkAddressesWithSharmota, isSuppressible, type SharmotaCheckResult } from "@/lib/hygiene/sharmota";
@@ -19,10 +20,10 @@ export async function POST(_request: NextRequest, context: { params: Promise<{ i
   const campaign = data.campaigns.find((candidate) => candidate.id === campaignId);
   if (!campaign) return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
 
-  const segment = data.segments.find((candidate) => candidate.name === campaign.audience);
-  let audience = segment ? data.contacts.filter((contact) => contact.segment === segment.name) : data.contacts;
-  audience = audience.filter((contact) => contact.status === "subscribed");
-  const statusSkipped = data.contacts.length - audience.length;
+  const resolved = resolveAudience(data, campaign.audience);
+  if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: 400 });
+  const audience = resolved.contacts;
+  const statusSkipped = data.contacts.filter((contact) => contact.status !== "subscribed").length;
 
   const audienceEmails = audience.map((contact) => contact.email.toLowerCase());
   const suppressedEmails = new Set(await store.filterSuppressed(audienceEmails));

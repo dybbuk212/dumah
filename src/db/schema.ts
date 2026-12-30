@@ -20,6 +20,10 @@ export const campaigns = pgTable("campaigns", {
   opens: integer("opens").notNull().default(0),
   clicks: integer("clicks").notNull().default(0),
   content: text("content").notNull().default(""),
+  description: text("description").notNull().default(""),
+  fromName: text("from_name"),
+  replyTo: text("reply_to"),
+  tracking: text("tracking").notNull().default("project"),
   sentAt: timestamp("sent_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
@@ -34,6 +38,8 @@ export const contacts = pgTable("contacts", {
   segment: text("segment").notNull().default("Newsletter"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   lastActiveAt: timestamp("last_active_at").notNull().defaultNow(),
+  softBounceCount: integer("soft_bounce_count").notNull().default(0),
+  lastSoftBounceAt: timestamp("last_soft_bounce_at"),
 });
 
 export const workflows = pgTable("workflows", {
@@ -133,6 +139,9 @@ export const domains = pgTable("domains", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   defaultRelayId: integer("default_relay_id"),
   dkimSelector: text("dkim_selector"),
+  dnsRecords: text("dns_records").notNull().default("[]"),
+  providerRef: text("provider_ref"),
+  lastVerifiedAt: timestamp("last_verified_at"),
 });
 
 export const relays = pgTable("relays", {
@@ -207,8 +216,19 @@ export const sendLog = pgTable("send_log", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });
 
+export const emailEvents = pgTable("email_events", {
+  id: serial("id").primaryKey(),
+  eventType: text("event_type").notNull(),
+  campaignId: integer("campaign_id").notNull(),
+  contactId: integer("contact_id").notNull(),
+  messageId: text("message_id"),
+  url: text("url"),
+  userAgent: text("user_agent"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const schema = {
-  campaigns, contacts, workflows, templates, activities, dailyMetrics, workspaceSettings, segments, apiKeys, teamMembers, domains, relays, suppressions, bounceEvents, sendJobs, sendLog,
+  campaigns, contacts, workflows, templates, activities, dailyMetrics, workspaceSettings, segments, apiKeys, teamMembers, domains, relays, suppressions, bounceEvents, sendJobs, sendLog, emailEvents,
 };
 
 export type Campaign = typeof campaigns.$inferSelect;

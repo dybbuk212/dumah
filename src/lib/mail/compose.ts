@@ -1,7 +1,8 @@
 import { convert } from "html-to-text";
 import MailComposer from "nodemailer/lib/mail-composer";
 import type { Campaign, Contact, Domain, WorkspaceSettings } from "@/lib/types";
-import { buildUnsubscribeMailto, buildUnsubscribeUrl, buildVerpReturnPath } from "./verp";
+import { applyTracking } from "./tracking";
+import { buildUnsubscribeUrl, buildVerpReturnPath } from "./verp";
 
 export type LogicalMessage = {
   fromName: string;
@@ -29,26 +30,33 @@ export type ComposeInput = {
   domain: Domain;
   workspaceId: string;
   unsubscribeToken: string;
-  baseUrl?: string;
+  /** Public origin of the app. Required: unsubscribe and tracking links must point at this deployment. */
+  baseUrl: string;
+  tracking?: { secret: string; opens: boolean; clicks: boolean };
 };
 
 export async function composeLogical(input: ComposeInput): Promise<LogicalMessage> {
   const { campaign, contact, settings, domain, workspaceId, unsubscribeToken } = input;
   const sendingDomain = domain.domain;
-  const baseUrl = input.baseUrl ?? "https://app.dumah.io";
-  const fromName = settings.fromName || "Dumah";
+  const baseUrl = input.baseUrl.trim();
+  if (!baseUrl) throw new Error("APP_BASE_URL is not set, so unsubscribe links cannot be built.");
+  const fromName = campaign.fromName || settings.fromName || "Dumah";
   const fromAddress = settings.fromEmail || `noreply@${sendingDomain}`;
-  const replyTo = settings.replyTo || `hello@${sendingDomain}`;
+  const replyTo = campaign.replyTo || settings.replyTo || `hello@${sendingDomain}`;
   const unsubscribeUrl = buildUnsubscribeUrl(baseUrl, unsubscribeToken);
-  const unsubscribeMailto = buildUnsubscribeMailto(sendingDomain, unsubscribeToken);
   const verpReturnPath = buildVerpReturnPath(campaign.id, contact.email, sendingDomain);
   const timestamp = Date.now();
   const messageId = `<${campaign.id}.${contact.id}.${timestamp}@${sendingDomain}>`;
   const feedbackId = `${campaign.id}:${campaign.audience ?? "all"}:marketing:${workspaceId}`;
-  const html = campaign.content;
-  if (!html) throw new Error(`Campaign ${campaign.id} has no HTML content`);
+  const original = campaign.content;
+  if (!original) throw new Error(`Campaign ${campaign.id} has no HTML content`);
+  const tracking = input.tracking;
+  const html =
+    tracking && (tracking.opens || tracking.clicks)
+      ? await applyTracking(original, { baseUrl, campaignId: campaign.id, contactId: contact.id, ...tracking })
+      : original;
 
-  const text = convert(html, {
+  const text = convert(original, {
     wordwrap: 76,
     selectors: [
       { selector: "a", options: { hideLinkHrefIfSameAsText: true } },
@@ -67,7 +75,7 @@ export async function composeLogical(input: ComposeInput): Promise<LogicalMessag
     headers: {
       "Message-ID": messageId,
       "Feedback-ID": feedbackId,
-      "List-Unsubscribe": `<${unsubscribeUrl}>, <${unsubscribeMailto}>`,
+      "List-Unsubscribe": `<${unsubscribeUrl}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
     },
     envelopeFrom: verpReturnPath,

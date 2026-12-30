@@ -48,7 +48,11 @@ export function CampaignSendPanel({ campaign, notify, onChanged }: { campaign: C
     }
   };
 
-  useEffect(() => stopPolling, []);
+  useEffect(() => {
+    if (campaign.status === "active") startPolling(campaign.id);
+    return stopPolling;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [campaign.id, campaign.status]);
 
   async function poll(campaignId: number) {
     try {

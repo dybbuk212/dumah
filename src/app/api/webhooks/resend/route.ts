@@ -1,6 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 import { NextResponse, type NextRequest } from "next/server";
 import { Webhook } from "svix";
+import { applyBounce } from "@/lib/hygiene/bounces";
 import { getStore } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
@@ -39,18 +40,21 @@ export async function POST(request: NextRequest) {
   const email = Array.isArray(to) && typeof to[0] === "string" ? to[0].toLowerCase() : "";
   if (!email) return NextResponse.json({ ok: true });
 
+  const messageId = typeof event.data?.email_id === "string" ? event.data.email_id : undefined;
   if (event.type === "email.bounced") {
-    const bounce = event.data?.bounce as { type?: string; message?: string } | undefined;
-    if (bounce?.type === "permanent") {
-      await store.suppress({
-        email,
-        reason: "hard_bounce",
-        source: "resend",
-        detail: String(bounce.message ?? "").slice(0, 500),
-      });
-    }
+    const bounce = event.data?.bounce as { type?: string; subType?: string; message?: string } | undefined;
+    await applyBounce(store, {
+      provider: "resend",
+      messageId,
+      email,
+      eventType: "bounce",
+      bounceType: bounce?.type === "permanent" ? "permanent" : bounce?.type === "transient" ? "transient" : "undetermined",
+      bounceSubtype: bounce?.subType,
+      smtpResponse: bounce?.message,
+      raw: payload,
+    });
   } else if (event.type === "email.complained") {
-    await store.suppress({ email, reason: "complaint", source: "resend", detail: "Resend complaint" });
+    await applyBounce(store, { provider: "resend", messageId, email, eventType: "complaint", smtpResponse: "Resend complaint", raw: payload });
   }
 
   return NextResponse.json({ ok: true });

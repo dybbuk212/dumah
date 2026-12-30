@@ -8,7 +8,8 @@
  * Build:  npx opennextjs-cloudflare build   (generates .open-next/worker.js)
  * Deploy: npx wrangler deploy                (bundles this file as main)
  */
-import type { D1Database, ExecutionContext, Fetcher, MessageBatch, Queue } from "@cloudflare/workers-types";
+import type { D1Database, ExecutionContext, Fetcher, MessageBatch, Queue, ScheduledController } from "@cloudflare/workers-types";
+import { getStore } from "./src/lib/storage";
 import { handleSendQueue } from "./src/lib/queue/handler";
 import type { SendQueueMessage } from "./src/lib/types";
 
@@ -29,6 +30,7 @@ export interface Env {
   DUMAH_ADMIN_PASSWORD?: string;
   DUMAH_SESSION_SECRET?: string;
   UNSUB_SECRET: string;
+  APP_BASE_URL?: string;
   SHARMOTA_API_URL?: string;
   SHARMOTA_TOKEN?: string;
   SHARMOTA_MODE?: string;
@@ -49,6 +51,13 @@ const openNextFetch = (openNext as { default: { fetch: (request: Request, env: E
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     return openNextFetch(request, env, ctx);
+  },
+
+  // Nightly: drop per-recipient send rows older than 90 days. Job totals are kept in send_jobs.
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    const store = await getStore(env);
+    const removed = await store.purgeOldSendLogs(90);
+    console.log(`[cron] purged ${removed} send_log rows`);
   },
 
   async queue(batch: MessageBatch<SendQueueMessage>, env: Env): Promise<void> {

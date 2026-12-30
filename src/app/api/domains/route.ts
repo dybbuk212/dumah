@@ -1,6 +1,7 @@
+import { NextResponse } from "next/server";
+import { runDomainVerification } from "@/lib/mail/domain-flow";
 import { getStore } from "@/lib/storage";
 import { isUniqueViolation, isValidDomain, readJsonBody, stringField } from "@/lib/validate";
-import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
@@ -14,12 +15,13 @@ export async function POST(request: Request) {
   }
 
   try {
-    const created = await (await getStore()).createDomain(domain);
-    return NextResponse.json(created, { status: 201 });
+    const store = await getStore();
+    const created = await store.createDomain(domain);
+    // Ask the provider for the DNS records right away. A failure here must not lose the domain.
+    const flow = await runDomainVerification(store, created);
+    return NextResponse.json({ ...(flow.ok ? flow.domain : created), detail: flow.ok ? flow.detail : flow.error }, { status: 201 });
   } catch (error) {
-    if (isUniqueViolation(error)) {
-      return NextResponse.json({ error: "This domain is already added." }, { status: 409 });
-    }
+    if (isUniqueViolation(error)) return NextResponse.json({ error: "This domain is already added." }, { status: 409 });
     console.error("Failed to add domain", error);
     return NextResponse.json({ error: "Unable to add domain." }, { status: 500 });
   }

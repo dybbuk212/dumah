@@ -1,7 +1,8 @@
 # Local Cloudflare preview (D1). Copy to .dev.vars and fill in. Never commit .dev.vars.
 DUMAH_REQUIRE_AUTH=false
 DUMAH_API_KEY=dev-key-not-secret
-DUMAH_SESSION_SECRET=dev-session-secret
+DUMAH_SESSION_SECRET=dev-session-secret-do-not-use-in-production-000000
+APP_BASE_URL=http://127.0.0.1:8787
 UNSUB_SECRET=dev-unsub-secret
 SHARMOTA_API_URL=
 SHARMOTA_TOKEN=
