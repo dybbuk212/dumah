@@ -14,8 +14,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import type { DashboardData } from "@/lib/types";
-import { CONTACT_TOTAL } from "@/lib/types";
-import { StatusPill, formatNumber, maskKey, relativeTime, classNames } from "@/components/ui";
+import { formatNumber, relativeTime, classNames } from "@/components/ui";
 
 export function greeting() {
   const hour = new Date().getHours();
@@ -33,23 +32,19 @@ export function DashboardHome({
   onGoActivity,
   onCreateCampaign,
   onManageKeys,
-  onAddDomain,
 }: {
   data: DashboardData;
   notify: (message: string, tone?: "success" | "error") => void;
   onGoActivity: () => void;
   onCreateCampaign: () => void;
   onManageKeys: () => void;
-  onAddDomain: () => void;
 }) {
-  const delivered = data.campaigns.reduce((sum, c) => sum + c.delivered, 0);
   const sentCampaigns = data.campaigns.filter((c) => c.delivered > 0);
   const sentTotal = sentCampaigns.reduce((sum, c) => sum + c.delivered, 0);
   const opens = sentCampaigns.reduce((sum, c) => sum + c.opens, 0);
   const deliveredRate = sentTotal > 0 ? (sentTotal / Math.max(sentCampaigns.reduce((s, c) => s + c.recipients, 0), 1)) * 100 : 0;
   const openRate = sentTotal > 0 ? (opens / sentTotal) * 100 : 0;
-  const hasVerifiedDomain = data.domains.some((d) => d.status === "verified");
-  const contactTotal = CONTACT_TOTAL + data.contacts.length;
+  const contactTotal = data.contacts.length;
 
   const copy = (text: string, label: string) => {
     void navigator.clipboard.writeText(text);
@@ -65,23 +60,10 @@ export function DashboardHome({
 
   return (
     <>
-      {!hasVerifiedDomain && (
-        <div className="danger-banner">
-          <div className="danger-banner-icon">
-            <Globe size={16} />
-          </div>
-          <div className="danger-banner-text">
-            <strong>Sending is paused for this project</strong>
-            <span>Add and verify a domain to re-enable sending. You can still view your data, but nothing can be created or sent.</span>
-          </div>
-          <button className="btn btn-ghost btn-sm" onClick={onAddDomain}>View details</button>
-        </div>
-      )}
-
       <header className="page-header">
         <div>
           <h1 className="page-title">{greeting()}</h1>
-          <p className="page-sub">{formatNumber(contactTotal)} contacts ready. Time to send something.</p>
+          <p className="page-sub">{formatNumber(contactTotal)} contacts in your audience.</p>
         </div>
         <span className="quiet-pill"><span className="quiet-dot" />Quiet right now</span>
       </header>
@@ -139,7 +121,7 @@ export function DashboardHome({
         <div className="panel-header">
           <div>
             <h2 className="panel-title">API keys</h2>
-            <p className="panel-sub">Use these keys to integrate with Dumah</p>
+            <p className="panel-sub">The API doesn&rsquo;t accept keys yet; the admin login protects it.</p>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={onManageKeys}>Manage API keys</button>
         </div>
@@ -164,9 +146,6 @@ export function DashboardHome({
                   <span style={{ fontSize: 11.5, color: "#d4d4d4" }}>{key.name}</span>
                   <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <code>sk_…{key.key.slice(-4)}</code>
-                    <button className="icon-btn" aria-label={`Copy ${key.name} key`} onClick={() => copy(key.key, "Secret key")}>
-                      <Copy size={13} />
-                    </button>
                   </span>
                 </div>
               ))

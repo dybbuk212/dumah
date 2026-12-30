@@ -15,7 +15,7 @@ import type {
   Workflow,
   WorkspaceSettings,
 } from "@/lib/types";
-import { CONTACT_TOTAL } from "@/lib/types";
+import { maskSecret, storedSecret } from "@/lib/secrets";
 import type {
   CampaignInput,
   ContactInput,
@@ -50,7 +50,7 @@ const parseRules = (raw: string): SegmentRule[] => {
   }
 };
 const mapSegment = (row: SegmentRow): Segment => ({ id: row.id, name: row.name, description: row.description, type: row.type as Segment["type"], rules: parseRules(row.rules), createdAt: row.created_at });
-const mapApiKey = (row: ApiKeyRow): ApiKey => ({ id: row.id, name: row.name, key: row.key, access: row.access, scope: row.scope, lastUsedAt: row.last_used_at, expiresAt: row.expires_at, createdAt: row.created_at });
+const mapApiKey = (row: ApiKeyRow): ApiKey => ({ id: row.id, name: row.name, key: maskSecret(row.key), access: row.access, scope: row.scope, lastUsedAt: row.last_used_at, expiresAt: row.expires_at, createdAt: row.created_at });
 const mapTeamMember = (row: TeamMemberRow): TeamMember => ({ id: row.id, name: row.name, email: row.email, role: row.role as TeamMember["role"], status: row.status as TeamMember["status"], createdAt: row.created_at });
 const mapDomain = (row: DomainRow): Domain => ({ id: row.id, domain: row.domain, status: row.status as Domain["status"], createdAt: row.created_at });
 const mapSettings = (row: SettingsRow): WorkspaceSettings => ({ id: row.id, workspaceName: row.workspace_name, fromName: row.from_name, fromEmail: row.from_email, replyTo: row.reply_to, timezone: row.timezone, domain: row.domain, plan: row.plan, monthlyLimit: row.monthly_limit, publicKey: row.public_key, emailTracking: row.email_tracking ?? "enabled", customerLanguage: row.customer_language ?? "English (US)" });
@@ -59,10 +59,10 @@ const defaultSettings: SettingsRow = {
   id: 1,
   workspace_name: "DUMAH",
   from_name: "Dumah",
-  from_email: "hello@dumah.email",
-  reply_to: "alex@dumah.email",
+  from_email: "",
+  reply_to: "",
   timezone: "America/New_York",
-  domain: "dumah.email",
+  domain: "",
   plan: "Scale",
   monthly_limit: 250000,
   public_key: null,
@@ -121,7 +121,7 @@ export class D1Store implements WorkspaceStore {
   async createCampaign(input: CampaignInput) {
     const status = input.status ?? "draft";
     const count = await this.database.prepare("SELECT COUNT(*) AS count FROM contacts").first<{ count: number }>();
-    const recipients = status === "draft" ? input.recipients ?? 0 : input.recipients ?? CONTACT_TOTAL + (count?.count ?? 0);
+    const recipients = status === "draft" ? input.recipients ?? 0 : input.recipients ?? (count?.count ?? 0);
     const delivered = status === "sent" ? input.delivered ?? Math.floor(recipients * 0.99) : input.delivered ?? 0;
     const now = new Date().toISOString();
     const sentAt = status === "sent" ? now : status === "scheduled" ? new Date(Date.now() + 86400000).toISOString() : null;
@@ -235,7 +235,7 @@ export class D1Store implements WorkspaceStore {
 
   async createApiKey(name: string) {
     const key = randomKey("sk");
-    const row = await this.database.prepare("INSERT INTO api_keys (name, key) VALUES (?, ?) RETURNING *").bind(name, key).first<ApiKeyRow>();
+    const row = await this.database.prepare("INSERT INTO api_keys (name, key) VALUES (?, ?) RETURNING *").bind(name, await storedSecret(key)).first<ApiKeyRow>();
     if (!row) throw new Error("Unable to create API key.");
     return { key, apiKey: mapApiKey(row) };
   }
@@ -309,7 +309,7 @@ export class D1Store implements WorkspaceStore {
       this.database.prepare("DELETE FROM domains"),
       this.database.prepare("DELETE FROM api_keys"),
       this.database.prepare("DELETE FROM team_members WHERE role != 'Owner'"),
-      this.database.prepare("UPDATE workspace_settings SET workspace_name = 'DUMAH', from_name = 'Dumah', from_email = 'hello@dumah.email', reply_to = 'alex@dumah.email', domain = 'dumah.email', plan = 'Scale', monthly_limit = 250000, public_key = ? WHERE id = 1").bind(next),
+      this.database.prepare("UPDATE workspace_settings SET workspace_name = 'DUMAH', from_name = 'Dumah', from_email = '', reply_to = '', domain = '', plan = 'Scale', monthly_limit = 250000, public_key = ? WHERE id = 1").bind(next),
     ]);
   }
 }

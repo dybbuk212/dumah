@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto";
 import { db } from "@/db";
+import { storedSecret } from "@/lib/secrets";
 import {
   activities,
   apiKeys,
@@ -173,7 +174,7 @@ async function seed() {
   ]);
 
   await db.insert(apiKeys).values([
-    { name: "Default", key: secretKey(), access: "Full access", scope: "Any domain", createdAt: daysAgo(90) },
+    { name: "Default", key: await storedSecret(secretKey()), access: "Full access", scope: "Any domain", createdAt: daysAgo(90) },
   ]);
 
   await db.insert(teamMembers).values([
@@ -182,7 +183,7 @@ async function seed() {
     { name: "Sam Rivera", email: "sam@dumah.email", role: "Member", status: "invited" },
   ]);
 
-  await db.insert(domains).values([{ domain: "dumah.email", status: "verified" }]);
+  await db.insert(domains).values([{ domain: "dumah.email", status: "pending" }]);
 
   await db.insert(workflows).values([
     { name: "Welcome journey", description: "A thoughtful first hello for every new subscriber.", trigger: "Contact subscribed", status: "active", steps: 4, entered: 1248, completed: 1102, updatedAt: hoursAgo(2) },

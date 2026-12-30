@@ -10,7 +10,6 @@ import {
   List,
   ListOrdered,
   Mail,
-  Megaphone,
   Minus,
   Code,
   Underline,
@@ -18,7 +17,6 @@ import {
   AlignLeft,
   Image as ImageIcon,
   Type,
-  Send,
 } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import type { Campaign, DashboardData, Template } from "@/lib/types";
@@ -68,23 +66,21 @@ export function CampaignCreateView({
 
   const contactPreview = useMemo(() => data.contacts[0], [data.contacts]);
   const previewName = previewAs === "none" || !contactPreview ? "" : `${contactPreview.firstName} ${contactPreview.lastName}`.trim();
-  const audienceCount = 74541 + data.contacts.length;
-
-  async function submit(action: "draft" | "sent") {
+  async function submit() {
     if (!name.trim() || !subject.trim()) {
       notify("Add a campaign name and subject line first.", "error");
       return;
     }
     setSaving(true);
     try {
-      const payload = { name, subject, audience: "All subscribed contacts", content: body, status: action };
+      const payload = { name, subject, audience: editCampaign?.audience ?? "All subscribed contacts", content: body };
       if (editCampaign) {
-        await apiRequest(`/api/campaigns/${editCampaign.id}`, { method: "PATCH", body: JSON.stringify({ ...payload, recipients: action === "sent" ? audienceCount : editCampaign.recipients }) });
+        await apiRequest(`/api/campaigns/${editCampaign.id}`, { method: "PATCH", body: JSON.stringify(payload) });
       } else {
         await apiRequest("/api/campaigns", { method: "POST", body: JSON.stringify(payload) });
       }
       await onSaved();
-      notify(action === "sent" ? "Campaign sent to your subscribed contacts." : "Campaign saved as a draft.");
+      notify("Campaign saved. Nothing was sent.");
     } catch (error) {
       notify((error as Error).message, "error");
     } finally {
@@ -96,7 +92,7 @@ export function CampaignCreateView({
     <form
       onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        void submit("draft");
+        void submit();
       }}
     >
       <header style={{ display: "flex", alignItems: "center", gap: 12 }}>
@@ -157,7 +153,7 @@ export function CampaignCreateView({
             </span>
             {verifiedDomains.length === 0 && (
               <button type="button" className="help-warn" style={{ marginTop: 6, textDecoration: "underline", textUnderlineOffset: 3 }} onClick={onGoDomains}>
-                <span style={{ width: 12, display: "inline-block" }}>⚠</span> Verify a domain to choose a sender.
+                <span style={{ width: 12, display: "inline-block" }}>⚠</span> Sender domains can&rsquo;t be verified yet.
               </button>
             )}
           </label>
@@ -229,12 +225,9 @@ export function CampaignCreateView({
             />
           )}
         </div>
-        <div className="form-actions" style={{ justifyContent: "space-between" }}>
-          <span className="help" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><Check size={11} />Drafts save to your project — nothing sends until you say so.</span>
-          <span style={{ display: "flex", gap: 8 }}>
-            <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => void submit("draft")}>Save draft</button>
-            <button type="button" className="btn btn-primary" disabled={saving} onClick={() => void submit("sent")}><Send size={13} />{saving ? "Sending…" : "Create campaign"}</button>
-          </span>
+        <div className="form-actions" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+          <span className="help">Only the name, subject and body are saved for now. Sending isn&rsquo;t connected.</span>
+          <button type="submit" className="btn btn-primary" disabled={saving}><Check size={13} />{saving ? "Saving…" : "Save draft"}</button>
         </div>
       </section>
     </form>

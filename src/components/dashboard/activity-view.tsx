@@ -3,7 +3,7 @@
 import { Activity as ActivityIcon, Globe, Mail, Send, UserPlus, Workflow, ChevronDown } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { DashboardData } from "@/lib/types";
-import { StatusPill, classNames, relativeTime } from "@/components/ui";
+import { classNames, relativeTime } from "@/components/ui";
 
 type Filter = "all" | "campaign" | "contact" | "workflow" | "domain";
 const filters: Array<{ id: Filter; label: string }> = [
@@ -27,7 +27,7 @@ export function ActivityView({ data }: { data: DashboardData }) {
       <header className="page-header">
         <div>
           <h1 className="page-title">Activity</h1>
-          <p className="page-sub">Every email, event and workflow run in this project, newest first. Open a row for the details.</p>
+          <p className="page-sub">Recent changes in this project, newest first.</p>
         </div>
       </header>
 
@@ -57,15 +57,11 @@ export function ActivityView({ data }: { data: DashboardData }) {
                   <div style={{ fontSize: 12, color: "#dcdcdc", fontWeight: 560 }}>{activity.title}</div>
                   <div style={{ fontSize: 10.5, color: "#6f6f6f", marginTop: 2 }}>{activity.detail}</div>
                 </div>
-                <StatusPill status={activity.type === "domain" ? "verified" : "sent"} />
                 <time style={{ fontSize: 10.5, color: "#5c5c5c", whiteSpace: "nowrap" }}>{relativeTime(activity.createdAt)}</time>
               </div>
             );
           })
         )}
-        <div style={{ borderTop: "1px solid var(--border)", padding: "12px", textAlign: "center" }}>
-          <button className="btn btn-ghost btn-sm" onClick={() => undefined}>Look further back than 90 days</button>
-        </div>
       </section>
     </>
   );

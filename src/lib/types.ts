@@ -138,8 +138,6 @@ export type DashboardData = {
   domains: Domain[];
 };
 
-export const CONTACT_TOTAL = 24892;
-
 export type DashboardView =
   | "dashboard"
   | "activity"

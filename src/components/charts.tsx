@@ -18,7 +18,17 @@ function smoothPath(points: Point[]) {
 
 const SERIES_COLORS = { opens: "#8fb996", clicks: "#c9a86a", delivered: "#8fb996" };
 
-export function SentByDayChart({ metrics, label }: { metrics: DailyMetric[]; label: string }) {
+export function SentByDayChart({
+  metrics,
+  label,
+  field = "delivered",
+  noun = "delivered",
+}: {
+  metrics: DailyMetric[];
+  label: string;
+  field?: "delivered" | "opens" | "contacts" | "unsubscribes";
+  noun?: string;
+}) {
   const gradientId = useId().replace(/:/g, "");
   const [hovered, setHovered] = useState<number | null>(null);
   const width = 880;
@@ -27,9 +37,10 @@ export function SentByDayChart({ metrics, label }: { metrics: DailyMetric[]; lab
   const right = 10;
   const top = 14;
   const bottom = 30;
-  const values = metrics.map((metric) => metric.delivered);
+  const values = metrics.map((metric) => metric[field]);
   const maxValue = Math.max(...values, 1);
-  const roundedMax = Math.ceil(maxValue / 1000) * 1000;
+  const step = 10 ** Math.floor(Math.log10(maxValue));
+  const roundedMax = Math.ceil(maxValue / step) * step;
   const plotWidth = width - left - right;
   const plotHeight = height - top - bottom;
   const points = values.map((value, index) => ({
@@ -75,6 +86,7 @@ export function SentByDayChart({ metrics, label }: { metrics: DailyMetric[]; lab
           <path d={`${line} L ${points[points.length - 1].x},${top + plotHeight} L ${points[0].x},${top + plotHeight} Z`} fill={`url(#${gradientId})`} />
         )}
         <path d={line} fill="none" stroke={SERIES_COLORS.delivered} strokeWidth={2.4} strokeLinecap="round" />
+        {points.length === 1 && <circle cx={points[0].x} cy={points[0].y} r="4" fill={SERIES_COLORS.delivered} />}
         {hovered !== null && points[hovered] && (
           <>
             <line x1={points[hovered].x} x2={points[hovered].x} y1={top} y2={top + plotHeight} stroke="#3a3a3a" strokeDasharray="3 4" />
@@ -93,7 +105,7 @@ export function SentByDayChart({ metrics, label }: { metrics: DailyMetric[]; lab
         <span>
           <i style={{ background: SERIES_COLORS.delivered }} />
           {hovered !== null && metrics[hovered]
-            ? `${formatNumber(metrics[hovered].delivered)} sent`
+            ? `${formatNumber(values[hovered])} ${noun}`
             : "Hover to inspect a day"}
         </span>
       </div>

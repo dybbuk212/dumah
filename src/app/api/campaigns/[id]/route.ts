@@ -10,8 +10,6 @@ export async function PATCH(request: Request, { params }: Context) {
     const body = await request.json();
     const input: Record<string, unknown> = {};
     for (const key of ["name", "subject", "audience", "content"] as const) if (typeof body[key] === "string") input[key] = body[key].trim();
-    if (["draft", "scheduled", "sent", "active"].includes(body.status)) input.status = body.status;
-    for (const key of ["recipients", "delivered"] as const) if (body[key] !== undefined) input[key] = Math.max(0, Number(body[key]) || 0);
     const campaign = await (await getStore()).updateCampaign(Number(id), input);
     if (!campaign) return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
     return NextResponse.json(campaign);

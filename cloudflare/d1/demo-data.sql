@@ -1,5 +1,4 @@
-INSERT OR IGNORE INTO workspace_settings (id, workspace_name, from_name, from_email, reply_to, timezone, domain, plan, monthly_limit, public_key, email_tracking, customer_language)
-VALUES (1, 'DUMAH', 'Dumah', 'hello@dumah.email', 'alex@dumah.email', 'America/New_York', 'dumah.email', 'Scale', 250000, 'pk_demo_dumah_public_key_8f3a1c9e2b7d4f6a0c5e', 'enabled', 'English (US)');
+-- OPTIONAL sample records. Never applied automatically; do not load into a live project.
 
 INSERT OR IGNORE INTO campaigns (id, name, subject, status, audience, recipients, delivered, opens, clicks, content, sent_at, created_at, updated_at) VALUES
 (1, 'The Quiet Dispatch #38', 'The things worth keeping', 'sent', 'All subscribers', 14820, 14591, 7012, 1304, 'This week, a few things worth slowing down for: one essay, one object, one question to carry with you.
@@ -35,14 +34,14 @@ INSERT OR IGNORE INTO segments (id, name, description, type, rules, created_at) 
 (3, 'VIP list', 'Hand-picked contacts for early access.', 'manual', '[{"field":"segment","operator":"is","value":"VIP"}]', datetime('now','-48 days'));
 
 INSERT OR IGNORE INTO api_keys (id, name, key, access, scope, created_at) VALUES
-(1, 'Default', 'sk_demo_dumah_default_key_3f8a1c7e9b2d4f6a0c5b', 'Full access', 'Any domain', datetime('now','-90 days'));
+(1, 'Default', 'sha256:sample:0c5b', 'Full access', 'Any domain', datetime('now','-90 days'));
 
 INSERT OR IGNORE INTO team_members (id, name, email, role, status, created_at) VALUES
-(1, 'Alex Morgan', 'alex@dumah.email', 'Owner', 'active', datetime('now','-120 days')),
-(2, 'Jordan Lee', 'jordan@dumah.email', 'Admin', 'active', datetime('now','-60 days')),
-(3, 'Sam Rivera', 'sam@dumah.email', 'Member', 'invited', datetime('now','-3 days'));
+(1, 'Alex Morgan', 'alex@example.com', 'Owner', 'active', datetime('now','-120 days')),
+(2, 'Jordan Lee', 'jordan@example.com', 'Admin', 'active', datetime('now','-60 days')),
+(3, 'Sam Rivera', 'sam@example.com', 'Member', 'invited', datetime('now','-3 days'));
 
-INSERT OR IGNORE INTO domains (id, domain, status, created_at) VALUES (1, 'dumah.email', 'verified', datetime('now','-30 days'));
+INSERT OR IGNORE INTO domains (id, domain, status, created_at) VALUES (1, 'example.com', 'pending', datetime('now','-30 days'));
 
 INSERT OR IGNORE INTO workflows (id, name, description, trigger, status, steps, entered, completed, updated_at) VALUES
 (1, 'Welcome journey', 'A thoughtful first hello for every new subscriber.', 'event.user.signed_up', 'active', 4, 1248, 1102, datetime('now','-2 hours')),
@@ -50,34 +49,11 @@ INSERT OR IGNORE INTO workflows (id, name, description, trigger, status, steps, 
 (3, 'Post-purchase care', 'Help customers get the most from their recent order.', 'event.user.order.completed', 'paused', 5, 942, 861, datetime('now','-3 days')),
 (4, 'Birthday note', 'Send a personal note and a little something special.', 'event.user.birthday', 'draft', 2, 0, 0, datetime('now','-5 days'));
 
-INSERT OR IGNORE INTO templates (id, name, category, subject, content, accent, updated_at) VALUES
-(1, 'The quiet launch', 'Product', 'Something new has arrived', 'Meet the latest addition to Dumah. Considered details, honest materials, and made to last.
-
-Discover what’s new →', 'sage', datetime('now','-2 days')),
-(2, 'A letter from us', 'Newsletter', 'A few things on our minds', 'Hello friend,
-
-We’ve been thinking about what makes a message feel human. Here are a few of our favorite examples.
-
-Read the letter →', 'sand', datetime('now','-4 days')),
-(3, 'You’re invited', 'Event', 'Save your seat', 'Join us for an evening of good conversation and new perspectives.
-
-Thursday, 6:00 PM
-Reserve your place →', 'lavender', datetime('now','-6 days')),
-(4, 'A little welcome', 'Onboarding', 'We’re so glad you’re here', 'Welcome to the community. Here’s a small guide to help you feel at home.
-
-Let’s get started →', 'sky', datetime('now','-8 days')),
-(5, 'The weekly edit', 'Newsletter', 'This week, beautifully considered', 'Five stories, three objects, and one idea worth taking with you into the weekend.
-
-Explore the edit →', 'rose', datetime('now','-10 days')),
-(6, 'An offer, with warmth', 'Promotion', 'A treat from us to you', 'As a thank you for being here, enjoy 15% off your next order.
-
-Use code DUMAH15', 'gold', datetime('now','-12 days'));
-
 INSERT OR IGNORE INTO activities (id, type, title, detail, created_at) VALUES
 (1, 'campaign', 'The Quiet Dispatch #38 was sent', '14,591 emails delivered', datetime('now','-2 hours')),
 (2, 'contact', '24 new subscribers joined', 'Mostly from your homepage form', datetime('now','-4 hours')),
 (3, 'workflow', 'Welcome journey completed', '38 contacts finished the workflow', datetime('now','-7 hours')),
-(4, 'domain', 'dumah.email is verified', 'DKIM and SPF are looking healthy', datetime('now','-1 day')),
+(4, 'domain', 'example.com was added', 'Waiting for an email provider', datetime('now','-1 day')),
 (5, 'campaign', 'Product notes: June was sent', '46.2% open rate', datetime('now','-3 days')),
 (6, 'contact', 'Segment updated', 'VIP list now has 1,840 contacts', datetime('now','-4 days'));
 

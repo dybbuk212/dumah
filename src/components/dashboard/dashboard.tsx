@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import {
   Activity,
   BarChart3,
@@ -18,7 +17,6 @@ import {
   Megaphone,
   PanelLeftClose,
   Search,
-  Send,
   Settings,
   Trash2,
   Users,
@@ -140,7 +138,6 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
   }, [data.campaigns, data.contacts, paletteQuery]);
 
   const draftCount = data.campaigns.filter((campaign) => campaign.status === "draft" || campaign.status === "scheduled").length;
-  const verifiedDomain = data.domains.find((domain) => domain.status === "verified");
 
   async function runConfirmation() {
     if (!confirmation) return;
@@ -191,14 +188,14 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
             <span className="project-chip">D</span>
             <span className="project-meta">
               <strong>{data.settings.workspaceName}</strong>
-              <small>{data.settings.plan} plan</small>
+              <small>Self-hosted</small>
             </span>
             {!collapsed && (projectMenuOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
           </button>
           {projectMenuOpen && !collapsed && (
             <div className="project-menu" role="menu">
               <button className="project-menu-item" onClick={() => { setProjectMenuOpen(false); navigate("settings", { settingsTab: "general" }); }}><Zap size={13} />Project settings</button>
-              <button className="project-menu-item" onClick={() => { setProjectMenuOpen(false); navigate("settings", { settingsTab: "billing" }); }}><LayoutTemplate size={13} />Billing &amp; plan</button>
+              <button className="project-menu-item" onClick={() => { setProjectMenuOpen(false); navigate("settings", { settingsTab: "billing" }); }}><LayoutTemplate size={13} />Billing</button>
               <button className="project-menu-item" onClick={() => { setProjectMenuOpen(false); notify("You’re on the only project in this workspace."); }}><Check size={13} />Switch project</button>
             </div>
           )}
@@ -223,11 +220,11 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
           <button className="foot-item" onClick={() => notify("Dumah docs ship in this repo — see README.md for setup, D1 migrations and deploys.")}><BookOpen size={15} strokeWidth={1.7} /><span>Documentation</span><ChevronDown size={13} style={{ marginLeft: "auto", transform: "rotate(-90deg)" }} /></button>
 
           <div style={{ position: "relative" }}>
-            <button className="account-row" onClick={() => setAccountMenuOpen(!accountMenuOpen)} aria-expanded={accountMenuOpen} title={collapsed ? "Alex Morgan" : undefined}>
-              <span className="account-avatar">AM</span>
+            <button className="account-row" onClick={() => setAccountMenuOpen(!accountMenuOpen)} aria-expanded={accountMenuOpen} title={collapsed ? "Admin" : undefined}>
+              <span className="account-avatar">A</span>
               <span className="account-meta">
-                <strong>Alex Morgan</strong>
-                <small>alex@dumah.email</small>
+                <strong>Admin</strong>
+                <small>{data.settings.replyTo || "This install"}</small>
               </span>
               {!collapsed && <ChevronsUpDown size={13} />}
             </button>
@@ -235,7 +232,7 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
               <div className="account-menu" role="menu">
                 <button className="project-menu-item" onClick={() => { setAccountMenuOpen(false); navigate("settings", { settingsTab: "team" }); }}><Users size={13} />Team &amp; access</button>
                 <button className="project-menu-item" onClick={() => { setAccountMenuOpen(false); navigate("settings", { settingsTab: "security" }); }}><Zap size={13} />Security</button>
-                <button className="project-menu-item" onClick={() => { setAccountMenuOpen(false); notify("Signed out of this demo workspace. Come back soon."); }}><X size={13} />Sign out</button>
+                <button className="project-menu-item" onClick={() => { void fetch("/api/auth/logout", { method: "POST" }).then(() => window.location.assign("/")); }}><X size={13} />Sign out</button>
               </div>
             )}
           </div>
@@ -246,14 +243,9 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
         <div className="content" key={`${view}-${settingsTab}`}>
           {bannerOpen && (
             <div className="setup-banner" role="status">
-              <span className="setup-icon">{verifiedDomain ? <Check size={14} /> : <Globe size={14} />}</span>
-              <span className="setup-text">
-                <strong>{verifiedDomain ? `${verifiedDomain.domain} is verified — you’re ready to send.` : "Add your domain to start sending."}</strong>
-              </span>
-              {!verifiedDomain && (
-                <span className="setup-progress">1 of 2 done <span style={{ display: "inline-flex", gap: 3 }}><i style={{ width: 14, height: 3, background: "#4a4a4a", borderRadius: 2 }} /><i style={{ width: 14, height: 3, background: "#4a4a4a", borderRadius: 2 }} /></span></span>
-              )}
-              {!verifiedDomain && <button className="btn btn-primary btn-xs" onClick={() => navigate("settings", { settingsTab: "domains" })}>Add domain</button>}
+              <span className="setup-icon"><Globe size={14} /></span>
+              <span className="setup-text"><strong>Email sending isn&rsquo;t connected yet. Campaigns are saved as drafts.</strong></span>
+              <button className="btn btn-ghost btn-xs" onClick={() => navigate("settings", { settingsTab: "domains" })}>Domains</button>
               <button className="icon-btn" aria-label="Dismiss" onClick={() => setBannerOpen(false)}><X size={14} /></button>
             </div>
           )}
@@ -265,7 +257,6 @@ export function Dashboard({ initialData }: { initialData: DashboardData }) {
               onGoActivity={() => navigate("activity")}
               onCreateCampaign={() => { setCreateFlow({}); navigate("campaign-create"); }}
               onManageKeys={() => navigate("settings", { settingsTab: "general" })}
-              onAddDomain={() => navigate("settings", { settingsTab: "domains" })}
             />
           )}
           {view === "activity" && <ActivityView data={data} />}

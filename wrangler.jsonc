@@ -16,6 +16,10 @@
       "migrations_dir": "cloudflare/d1/migrations"
     }
   ],
+  // Fail closed: without the two secrets the deployed app stays locked.
+  "vars": {
+    "DUMAH_REQUIRE_AUTH": "true"
+  },
   "observability": {
     "enabled": true
   }

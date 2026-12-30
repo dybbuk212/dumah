@@ -70,38 +70,49 @@ The health endpoint is available at `/api/health`.
 
 ## Cloudflare Workers + D1
 
-Dumah automatically selects D1 when the `DUMAH_DB` Cloudflare binding is present. Without that binding it uses PostgreSQL via `DATABASE_URL`.
+Dumah uses D1 when the `DUMAH_DB` binding is present, and PostgreSQL (`DATABASE_URL`) otherwise.
 
-### 1. Create a D1 database
+### One-time setup
 
 ```bash
-npx wrangler d1 create dumah-email
+npx wrangler login
+npx wrangler d1 create dumah-email   # paste the database_id into wrangler.jsonc, then commit
 ```
 
-Put the returned database ID in `wrangler.jsonc`.
-
-### 2. Apply migrations
+### Deploy from your machine
 
 ```bash
-npx wrangler d1 migrations apply dumah-email --remote
-```
-
-The migrations create the full Dumah schema and insert the demo workspace.
-
-### 3. Build and deploy
-
-```bash
+npm ci
+npx wrangler d1 migrations apply DUMAH_DB --remote
 npx opennextjs-cloudflare build
-npx wrangler deploy
+npx opennextjs-cloudflare deploy
+npx wrangler secret put DUMAH_ADMIN_PASSWORD   # 12+ characters
+npx wrangler secret put DUMAH_SESSION_SECRET   # 32+ characters: openssl rand -base64 48
 ```
 
-For a local Workers preview:
+OpenNext copies values from local `.env*` files into the bundle, so keep secrets out of them when deploying from your machine.
+
+### Deploy from Git (Workers Builds)
+
+| Setting | Value |
+| --- | --- |
+| Worker name | `dumah-email` (must match `wrangler.jsonc`) |
+| Build command | `npx opennextjs-cloudflare build` |
+| Deploy command | `npx wrangler d1 migrations apply DUMAH_DB --remote && npx opennextjs-cloudflare deploy` |
+
+Add **D1: Edit** to the API token Workers Builds uses; the generated token does not include it.
+Add the two secrets under **Settings → Variables and Secrets** (runtime), not under build variables.
+
+### Local Workers preview
 
 ```bash
-npx opennextjs-cloudflare preview
+cp .dev.vars.example .dev.vars   # then edit both values
+npx wrangler d1 migrations apply DUMAH_DB --local
+npx opennextjs-cloudflare build && npx opennextjs-cloudflare preview
 ```
 
-The Worker uses `nodejs_compat` and serves OpenNext assets through the `ASSETS` binding. The D1 adapter lives in `src/lib/storage/d1.ts`; the PostgreSQL adapter lives in `src/lib/storage/postgres.ts`.
+A new database is empty apart from settings and starter templates. For sample records on a throwaway database:
+`npx wrangler d1 execute DUMAH_DB --local --file=cloudflare/d1/demo-data.sql`
 
 ## Git and CI
 
@@ -145,12 +156,15 @@ public/                Dumah brand assets
 - `PATCH/DELETE /api/workflows/:id` — update or delete a workflow
 - `PATCH /api/settings` — update workspace settings
 
-## Important notes
+## What is not connected yet
 
-- The current build manages workspace data but does not connect to a live email delivery provider. Add your provider credentials in a server-only integration before sending production email.
-- Authentication is not included in this demonstration workspace. Add your identity provider and authorize every API route before exposing a production deployment.
-- Demo metrics and domain verification are illustrative. Connect real event ingestion and DNS verification for production use.
-- Never commit `.env`, `.dev.vars`, provider keys, or Cloudflare credentials.
+- **Email delivery.** Nothing is sent. Campaigns are saved as drafts.
+- **DNS verification, bounces and complaints.** Domains stay pending; those figures show a dash.
+- **SMTP relay, billing, 2FA, invitation emails.** The screens say so.
+- **API-key authentication and public event tracking.** Keys can be issued but no route accepts them.
+- **Roles.** There is a single admin password; team roles are a record only.
+- Campaign type, description, sender fields and tracking choice are not saved yet.
+- Login has no rate limit beyond a short delay. Add a Cloudflare rate-limiting rule for `/api/auth/login`, or put Cloudflare Access in front.
 
 ## Attribution
 

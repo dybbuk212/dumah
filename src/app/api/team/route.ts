@@ -1,4 +1,5 @@
 import { getStore } from "@/lib/storage";
+import { isValidEmail } from "@/lib/validate";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,7 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const email = String(body.email ?? "").trim().toLowerCase();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isValidEmail(email)) {
       return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
     }
     const role = ["Admin", "Member", "Viewer"].includes(body.role) ? body.role : "Member";

@@ -34,7 +34,7 @@ import type {
   WorkflowInput,
   WorkspaceStore,
 } from "@/lib/storage/types";
-import { CONTACT_TOTAL } from "@/lib/types";
+import { maskSecret, storedSecret } from "@/lib/secrets";
 
 const serialize = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const randomKey = (prefix: string) => `${prefix}_${randomBytes(24).toString("hex")}`;
@@ -85,7 +85,7 @@ export class PostgresStore implements WorkspaceStore {
       metrics: metricRows,
       settings: settingsRows[0] ?? null,
       segments: segmentRows.map(mapSegment),
-      apiKeys: keyRows,
+      apiKeys: keyRows.map((row) => ({ ...row, key: maskSecret(row.key) })),
       teamMembers: memberRows,
       domains: domainRows,
     }) as unknown as DashboardData;
@@ -94,7 +94,7 @@ export class PostgresStore implements WorkspaceStore {
   async createCampaign(input: CampaignInput) {
     const status = input.status ?? "draft";
     const allContacts = await db.select({ id: contacts.id }).from(contacts);
-    const recipients = status === "draft" ? input.recipients ?? 0 : input.recipients ?? CONTACT_TOTAL + allContacts.length;
+    const recipients = status === "draft" ? input.recipients ?? 0 : input.recipients ?? allContacts.length;
     const sent = status === "sent";
     const [campaign] = await db.insert(campaigns).values({
       name: input.name,
@@ -217,8 +217,8 @@ export class PostgresStore implements WorkspaceStore {
 
   async createApiKey(name: string) {
     const key = randomKey("sk");
-    const [row] = await db.insert(apiKeys).values({ name, key }).returning();
-    return { key, apiKey: serialize(row) as unknown as import("@/lib/types").ApiKey };
+    const [row] = await db.insert(apiKeys).values({ name, key: await storedSecret(key) }).returning();
+    return { key, apiKey: serialize({ ...row, key: maskSecret(row.key) }) as unknown as import("@/lib/types").ApiKey };
   }
 
   async revokeApiKey(id: number) {

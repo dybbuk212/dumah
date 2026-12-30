@@ -14,7 +14,6 @@ import {
 } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { Contact, DashboardData } from "@/lib/types";
-import { CONTACT_TOTAL } from "@/lib/types";
 import { apiRequest } from "@/lib/client";
 import { Avatar, StatusPill, classNames, formatDate, formatNumber, relativeTime, Modal } from "@/components/ui";
 import { Pencil } from "lucide-react";
@@ -154,7 +153,7 @@ export function ContactsView({
       <header className="page-header">
         <div>
           <h1 className="page-title">Contacts</h1>
-          <p className="page-sub">{formatNumber(CONTACT_TOTAL + data.contacts.length)} people in this project. Know them, segment them, respect their inbox.</p>
+          <p className="page-sub">{formatNumber(data.contacts.length)} contacts in this project.</p>
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <input ref={fileRef} type="file" accept=".csv" hidden onChange={(event) => event.target.files?.[0] && importCsv(event.target.files[0])} />

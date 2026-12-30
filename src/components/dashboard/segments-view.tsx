@@ -2,31 +2,23 @@
 
 import { ArrowRight, Layers, List, Plus, Search, Trash2, LayoutGrid, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { DashboardData, SegmentRule } from "@/lib/types";
-import { CONTACT_TOTAL } from "@/lib/types";
+import type { Contact, DashboardData, SegmentRule } from "@/lib/types";
 import { apiRequest } from "@/lib/client";
 import { classNames, formatNumber, Modal, EmptyState } from "@/components/ui";
 
 type Notify = (message: string, tone?: "success" | "error") => void;
 
-const segmentShare: Record<string, number> = {
-  Newsletter: 0.48,
-  Engaged: 0.26,
-  Customers: 0.17,
-  VIP: 0.09,
-  subscribed: 0.97,
-  pending: 0.02,
-  unsubscribed: 0.01,
-};
-
-function estimateCount(rules: SegmentRule[]) {
-  if (rules.length === 0) return CONTACT_TOTAL;
-  let factor = 1;
-  for (const rule of rules) {
-    const share = segmentShare[rule.value] ?? segmentShare[rule.value.toLowerCase()] ?? 0.2;
-    factor *= share;
-  }
-  return Math.max(1, Math.round(CONTACT_TOTAL * factor));
+function countMatches(contacts: Contact[], rules: SegmentRule[], type: "rules" | "manual") {
+  // Hand-picking contacts isn't built yet, so an empty manual segment matches nobody.
+  if (type === "manual" && rules.length === 0) return 0;
+  return contacts.filter((contact) =>
+    rules.every((rule) => {
+      const actual = (rule.field === "emailDomain" ? contact.email.split("@")[1] ?? "" : contact[rule.field]).toLowerCase();
+      const wanted = rule.value.trim().toLowerCase();
+      if (rule.operator === "contains") return actual.includes(wanted);
+      return rule.operator === "is" ? actual === wanted : actual !== wanted;
+    }),
+  ).length;
 }
 
 const fieldLabels = { segment: "Segment", status: "Status", emailDomain: "Email domain" } as const;
@@ -119,8 +111,8 @@ export function SegmentsView({
       ) : (
         <div className={view === "grid" ? "template-grid" : undefined} style={view === "list" ? { display: "flex", flexDirection: "column", gap: 10 } : undefined}>
           {filtered.map((segment) => {
-            const count = estimateCount(segment.rules);
-            const share = count / CONTACT_TOTAL;
+            const count = countMatches(data.contacts, segment.rules, segment.type);
+            const share = count / Math.max(data.contacts.length, 1);
             return (
               <article key={segment.id} className="panel" style={view === "list" ? { display: "flex", alignItems: "center", gap: 16, padding: "13px 16px" } : { padding: "16px", display: "flex", flexDirection: "column", gap: 12 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, width: "100%" }}>
@@ -143,7 +135,7 @@ export function SegmentsView({
                     {segment.type === "rules" && segment.rules.slice(0, 3).map((rule, index) => (
                       <span key={index} className="pill" style={{ textTransform: "none", fontWeight: 500 }}>{fieldLabels[rule.field]} {operatorLabels[rule.operator]} “{rule.value}”</span>
                     ))}
-                    {segment.rules.length === 0 && <span className="pill">Everyone in the project</span>}
+                    {segment.rules.length === 0 && <span className="pill">No rules yet</span>}
                   </div>
                 </div>
               </article>
@@ -180,7 +172,7 @@ export function SegmentsView({
                 </div>
               </div>
             )}
-            <div className="info-banner"><Layers size={14} /><span>Estimated reach: <strong style={{ color: "#e5e5e5" }}>{formatNumber(estimateCount(type === "rules" ? rules : []))}</strong> contacts {type === "rules" ? "match these rules" : "will be added manually"}.</span></div>
+            <div className="info-banner"><Layers size={14} /><span>{type === "rules" ? `${formatNumber(countMatches(data.contacts, rules, type))} contacts match these rules right now.` : "Hand-picking contacts isn't available yet."}</span></div>
           </div>
           <div className="modal-foot">
             <button type="button" className="btn btn-ghost" onClick={() => setCreateOpen(false)}>Cancel</button>

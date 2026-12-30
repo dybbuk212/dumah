@@ -1,7 +1,6 @@
 "use client";
 
-import { ChevronDown, Filter } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { DashboardData } from "@/lib/types";
 import { SentByDayChart } from "@/components/charts";
 import { classNames, formatNumber } from "@/components/ui";
@@ -16,56 +15,80 @@ const tabs: Array<{ id: Tab; label: string }> = [
   { id: "engagement", label: "Engagement" },
   { id: "audience", label: "Audience" },
 ];
-const ranges: Range[] = ["Today", "7 days", "30 days", "90 days"];
+const rangeDays: Record<Range, number> = { Today: 1, "7 days": 7, "30 days": 30, "90 days": 90 };
+const ranges = Object.keys(rangeDays) as Range[];
+
+const chartFor = {
+  overview: { field: "delivered", title: "Delivered per day", noun: "delivered" },
+  deliverability: { field: "unsubscribes", title: "Unsubscribes per day", noun: "unsubscribes" },
+  engagement: { field: "opens", title: "Opens per day", noun: "opens" },
+  audience: { field: "contacts", title: "New contacts per day", noun: "new contacts" },
+} as const;
+
+const percent = (part: number, whole: number, digits = 1) =>
+  whole > 0 ? `${((part / whole) * 100).toFixed(digits)}%` : "—";
+
+const longDate = (day: string) =>
+  new Date(`${day}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 export function AnalyticsView({ data }: { data: DashboardData }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [range, setRange] = useState<Range>("30 days");
   const [stream, setStream] = useState<Stream>("all");
 
-  const window = range === "Today" ? 1 : range === "7 days" ? 7 : range === "30 days" ? 14 : 14;
-  const metrics = useMemo(() => data.metrics.slice(-window), [data.metrics, window]);
+  const metrics = data.metrics.slice(-rangeDays[range]);
+  const total = (field: "delivered" | "opens" | "clicks" | "contacts" | "unsubscribes") =>
+    metrics.reduce((sum, metric) => sum + metric[field], 0);
+  const delivered = total("delivered");
+  const opens = total("opens");
+  const clicks = total("clicks");
+  const unsubscribes = total("unsubscribes");
+  const newContacts = total("contacts");
+  const hasData = metrics.length > 0;
 
-  const delivered = metrics.reduce((sum, m) => sum + m.delivered, 0);
-  const opens = metrics.reduce((sum, m) => sum + m.opens, 0);
-  const clicks = metrics.reduce((sum, m) => sum + m.clicks, 0);
-  const unsubs = metrics.reduce((sum, m) => sum + m.unsubscribes, 0);
-  const sentCampaigns = data.campaigns.filter((c) => c.delivered > 0);
-  const sent = sentCampaigns.reduce((sum, c) => sum + c.delivered, 0);
-  const recipients = sentCampaigns.reduce((sum, c) => sum + c.recipients, 0);
-  const deliveryRate = recipients > 0 ? (sent / recipients) * 100 : 0;
-  const openRate = sent > 0 ? (opens / sent) * 100 : 0;
-  const clickRate = sent > 0 ? (clicks / sent) * 100 : 0;
-  const clickToOpen = opens > 0 ? (clicks / opens) * 100 : 0;
-  const hasData = sent > 0;
+  const all = {
+    delivered: { label: "Delivered", value: formatNumber(delivered), sub: "in this period" },
+    opens: { label: "Opens", value: formatNumber(opens), sub: "in this period" },
+    clicks: { label: "Clicks", value: formatNumber(clicks), sub: "in this period" },
+    openRate: { label: "Open rate", value: percent(opens, delivered), sub: "opens / delivered" },
+    clickRate: { label: "Click rate", value: percent(clicks, delivered), sub: "clicks / delivered" },
+    clickToOpen: { label: "Click-to-open", value: percent(clicks, opens), sub: "clicks / opens" },
+    bounce: { label: "Bounce rate", value: "—", sub: "not tracked yet" },
+    complaint: { label: "Complaint rate", value: "—", sub: "not tracked yet" },
+    unsubscribeRate: { label: "Unsubscribe rate", value: percent(unsubscribes, delivered, 2), sub: `${formatNumber(unsubscribes)} unsubscribes` },
+    newContacts: { label: "New contacts", value: formatNumber(newContacts), sub: "in this period" },
+    totalContacts: { label: "Total contacts", value: formatNumber(data.contacts.length), sub: "today" },
+  };
+  const kpis = {
+    overview: [all.delivered, all.openRate, all.clickRate, all.clickToOpen, all.bounce, all.complaint, all.unsubscribeRate, all.newContacts],
+    deliverability: [all.delivered, all.bounce, all.complaint, all.unsubscribeRate],
+    engagement: [all.opens, all.clicks, all.openRate, all.clickRate],
+    audience: [all.totalContacts, all.newContacts, all.unsubscribeRate, all.delivered],
+  }[tab];
 
-  const campaignSends = data.campaigns.reduce((sum, c) => sum + c.delivered, 0);
-  const workflowSends = data.workflows.reduce((sum, w) => sum + w.entered, 0);
+  // Only campaigns record per-stream totals. Everything else stays blank, not estimated.
+  const sent = data.campaigns.filter((campaign) => campaign.delivered > 0);
+  const campaignTotal = (field: "recipients" | "delivered" | "opens" | "clicks") =>
+    sent.length ? formatNumber(sent.reduce((sum, campaign) => sum + campaign[field], 0)) : "—";
+  const blank = ["—", "—", "—", "—"];
+  const streams = [
+    { id: "transactional", name: "Transactional", values: blank },
+    { id: "campaigns", name: "Campaigns", values: [campaignTotal("recipients"), campaignTotal("delivered"), campaignTotal("opens"), campaignTotal("clicks")] },
+    { id: "workflows", name: "Workflows", values: blank },
+  ].filter((row) => stream === "all" || row.id === stream);
 
-  const kpis = [
-    { label: "Sent", value: hasData ? formatNumber(sent) : "0", sub: hasData ? `${formatNumber(opens)} opened` : "No earlier data" },
-    { label: "Delivery rate", value: hasData ? `${deliveryRate.toFixed(1)}%` : "—", sub: hasData ? "accepted by inbox providers" : "No earlier data" },
-    { label: "Open rate", value: hasData ? `${openRate.toFixed(1)}%` : "—", sub: hasData ? "unique opens" : "No earlier data" },
-    { label: "Click rate", value: hasData ? `${clickRate.toFixed(1)}%` : "—", sub: hasData ? "unique clicks" : "No earlier data" },
-    { label: "Click-to-open", value: hasData ? `${clickToOpen.toFixed(1)}%` : "—", sub: hasData ? "of unique openers" : "No earlier data" },
-    { label: "Bounce rate", value: hasData ? "0.4%" : "—", sub: hasData ? "hard + soft bounces" : "No earlier data" },
-    { label: "Complaint rate", value: hasData ? "0.01%" : "—", sub: hasData ? "spam reports" : "No earlier data" },
-    { label: "Unsubscribe rate", value: hasData ? `${((unsubs / Math.max(delivered, 1)) * 100).toFixed(2)}%` : "—", sub: hasData ? `${formatNumber(unsubs)} unsubscribes` : "No earlier data" },
-  ];
-
-  const rangeText = range === "Today" ? "Today" : `December 1 to December 31, 2026, compared with the ${range === "7 days" ? "7" : "30"} days before.`;
-  const streams: Array<{ name: string; sends: number }> = [
-    { name: "Transactional", sends: 0 },
-    { name: "Campaigns", sends: campaignSends },
-    { name: "Workflows", sends: workflowSends },
-  ];
+  const chart = chartFor[tab];
 
   return (
     <>
       <header className="page-header">
         <div>
           <h1 className="page-title">Analytics</h1>
-          <p className="page-sub">{rangeText}</p>
+          <p className="page-sub">
+            {hasData
+              ? `${longDate(metrics[0].day)} to ${longDate(metrics[metrics.length - 1].day)} · ${metrics.length} ${metrics.length === 1 ? "day" : "days"} of data`
+              : "No sending data has been recorded yet."}
+          </p>
         </div>
       </header>
 
@@ -75,53 +98,30 @@ export function AnalyticsView({ data }: { data: DashboardData }) {
             <button key={id} role="tab" aria-selected={tab === id} className={classNames("tab", tab === id && "active")} onClick={() => setTab(id)}>{label}</button>
           ))}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <label className="search-input" style={{ width: "auto", cursor: "pointer" }}>
-            <Filter size={12} />
-            <select value={stream} onChange={(event) => setStream(event.target.value as Stream)} style={{ background: "transparent", border: "none", outline: "none", fontSize: 12, color: "#c9c9c9" }} aria-label="Stream">
-              <option value="all" style={{ background: "#1b1b1b" }}>Stream: All</option>
-              <option value="transactional" style={{ background: "#1b1b1b" }}>Transactional</option>
-              <option value="campaigns" style={{ background: "#1b1b1b" }}>Campaigns</option>
-              <option value="workflows" style={{ background: "#1b1b1b" }}>Workflows</option>
-            </select>
-            <ChevronDown size={12} />
-          </label>
-          <div className="segmented">
-            {ranges.map((option) => (
-              <button key={option} className={classNames(range === option && "active")} onClick={() => setRange(option)}>{option === "Today" || option === "90 days" ? option : option.replace(" days", " days")}</button>
-            ))}
-          </div>
+        <div className="segmented">
+          {ranges.map((option) => (
+            <button key={option} className={classNames(range === option && "active")} aria-pressed={range === option} onClick={() => setRange(option)}>{option}</button>
+          ))}
         </div>
       </div>
 
-      <div className="stats-grid" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 0, border: "1px solid var(--border-strong)", borderRadius: 11, overflow: "hidden", background: "var(--surface)" }}>
-        {kpis.map((kpi, index) => (
-          <div key={kpi.label} style={{ padding: "13px 14px", borderRight: index % 4 !== 3 ? "1px solid var(--border)" : undefined, borderBottom: index < 4 ? "1px solid var(--border)" : undefined }}>
-            <div style={{ fontSize: 10.5, color: "#8b8b8b", fontWeight: 540 }}>{kpi.label}</div>
-            <div style={{ fontFamily: "var(--font-display)", fontSize: 21, fontWeight: 700, letterSpacing: "-0.6px", color: "#f0f0f0", marginTop: 6 }}>{kpi.value}</div>
-            <div style={{ fontSize: 9.5, color: "#5c5c5c", marginTop: 2 }}>{kpi.sub}</div>
+      <div className="stats-grid">
+        {kpis.map((kpi) => (
+          <div key={kpi.label} className="stat-card">
+            <div className="stat-top"><span>{kpi.label}</span></div>
+            <div className="stat-value">{hasData || kpi.label === "Total contacts" ? kpi.value : "—"}</div>
+            <div className="stat-sub">{hasData ? kpi.sub : "no data yet"}</div>
           </div>
         ))}
       </div>
 
       <section className="panel">
-        <div className="panel-header">
-          <div>
-            <h2 className="panel-title">Sent by day</h2>
-            <p className="panel-sub">Hover any point to compare that day with the previous period</p>
-          </div>
-          <div className="chart-legend">
-            <span><i style={{ background: "#8fb996" }} />This period</span>
-            <span style={{ opacity: 0.55 }}><i style={{ background: "#8fb996" }} />Previous period</span>
-          </div>
-        </div>
+        <div className="panel-header"><h2 className="panel-title">{chart.title}</h2></div>
         <div className="panel-body">
           {hasData ? (
-            <SentByDayChart metrics={metrics} label="Emails sent per day" />
+            <SentByDayChart metrics={metrics} field={chart.field} noun={chart.noun} label={chart.title} />
           ) : (
-            <div className="empty" style={{ padding: "38px 20px 34px" }}>
-              <p>No emails were sent in this period.</p>
-            </div>
+            <div className="empty" style={{ padding: "38px 20px 34px" }}><p>Charts appear after the first delivery events arrive.</p></div>
           )}
         </div>
       </section>
@@ -130,32 +130,27 @@ export function AnalyticsView({ data }: { data: DashboardData }) {
         <div className="panel-header">
           <div>
             <h2 className="panel-title">By stream</h2>
-            <p className="panel-sub">Transactional mail should sit well above marketing on every line. Select a stream to filter the page to it.</p>
+            <p className="panel-sub">Totals to date. A dash means that figure isn&rsquo;t recorded yet.</p>
           </div>
+          <select className="select" style={{ width: 160 }} value={stream} onChange={(event) => setStream(event.target.value as Stream)} aria-label="Filter table by stream">
+            <option value="all">All streams</option>
+            <option value="transactional">Transactional</option>
+            <option value="campaigns">Campaigns</option>
+            <option value="workflows">Workflows</option>
+          </select>
         </div>
         <div className="dtable-wrap">
           <table className="dtable">
             <thead>
-              <tr><th>Stream</th><th>Sent</th><th>Delivered</th><th>Opened</th><th>Clicked</th><th>Bounced</th><th>Complaints</th><th>Unsubscribed</th></tr>
+              <tr><th>Stream</th><th>Sent</th><th>Delivered</th><th>Opened</th><th>Clicked</th></tr>
             </thead>
             <tbody>
-              {streams.map((row) => {
-                const rowDelivered = row.sends > 0 ? Math.floor(row.sends * 0.985) : 0;
-                const rowOpens = row.sends > 0 ? Math.floor(rowDelivered * 0.46) : 0;
-                const rowClicks = row.sends > 0 ? Math.floor(rowDelivered * 0.09) : 0;
-                return (
-                  <tr key={row.name}>
-                    <td><strong>{row.name}</strong></td>
-                    <td>{row.sends > 0 ? formatNumber(row.sends) : "0"}</td>
-                    {[rowDelivered, rowOpens, rowClicks].map((value, index) => (
-                      <td key={index}>{row.sends > 0 ? formatNumber(value) : "—"}</td>
-                    ))}
-                    {[0.4, 0.01, 0.07].map((fraction, index) => (
-                      <td key={index}>{row.sends > 0 ? formatNumber(Math.floor(rowDelivered * fraction)) : "—"}</td>
-                    ))}
-                  </tr>
-                );
-              })}
+              {streams.map((row) => (
+                <tr key={row.id}>
+                  <td><strong>{row.name}</strong></td>
+                  {row.values.map((value, index) => <td key={index}>{value}</td>)}
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

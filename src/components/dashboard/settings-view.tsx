@@ -9,9 +9,7 @@ import {
   Download,
   Globe,
   KeyRound,
-  Layers,
   Mail,
-  MoreHorizontal,
   Plus,
   Save,
   Send,
@@ -21,9 +19,6 @@ import {
   Users,
   UserPlus,
   Database,
-  X,
-  Smartphone,
-  Monitor,
 } from "lucide-react";
 import { useState } from "react";
 import type { DashboardData, SettingsTab } from "@/lib/types";
@@ -68,22 +63,14 @@ export function SettingsView({
   const [tracking, setTracking] = useState(data.settings.emailTracking ?? "enabled");
   const [language, setLanguage] = useState(data.settings.customerLanguage ?? "English (US)");
   const [savingGeneral, setSavingGeneral] = useState(false);
-  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
   const [keyCreateOpen, setKeyCreateOpen] = useState(false);
   const [freshKey, setFreshKey] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"Admin" | "Member" | "Viewer">("Member");
-  const [twoFactor, setTwoFactor] = useState(false);
-  const [smtpEnabled, setSmtpEnabled] = useState(true);
-  const [smtpPasswordVisible, setSmtpPasswordVisible] = useState(false);
-  const [testEmail, setTestEmail] = useState("");
   const [newDomain, setNewDomain] = useState("");
   const [retention, setRetention] = useState("keep");
-
-  const usage = 128430;
-  const usagePct = Math.round((usage / data.settings.monthlyLimit) * 1000) / 10;
 
   async function saveGeneral() {
     setSavingGeneral(true);
@@ -128,7 +115,7 @@ export function SettingsView({
     try {
       await apiRequest("/api/api-keys/roll", { method: "POST" });
       await onRefresh();
-      notify("Public key rolled. Old key stops working immediately.");
+      notify("Public key rolled.");
     } catch (error) {
       notify((error as Error).message, "error");
     }
@@ -141,7 +128,7 @@ export function SettingsView({
       await onRefresh();
       setInviteOpen(false);
       setInviteEmail("");
-      notify("Invitation sent.");
+      notify("Added. No invitation email is sent yet.");
     } catch (error) {
       notify((error as Error).message, "error");
     }
@@ -173,17 +160,7 @@ export function SettingsView({
       await apiRequest("/api/domains", { method: "POST", body: JSON.stringify({ domain: newDomain }) });
       await onRefresh();
       setNewDomain("");
-      notify("Domain added. Add the DNS records, then verify.");
-    } catch (error) {
-      notify((error as Error).message, "error");
-    }
-  }
-
-  async function verifyDomain(id: number) {
-    try {
-      await apiRequest(`/api/domains/${id}`, { method: "PATCH", body: JSON.stringify({ action: "verify" }) });
-      await onRefresh();
-      notify("Domain verified — you can send now.");
+      notify("Domain saved as pending.");
     } catch (error) {
       notify((error as Error).message, "error");
     }
@@ -197,16 +174,6 @@ export function SettingsView({
     } catch (error) {
       notify((error as Error).message, "error");
     }
-  }
-
-  function downloadInvoice(month: string, amount: number) {
-    const invoice = [`DUMAH — Invoice for ${month}`, ``, `Plan: Scale ($${amount}/mo)`, `Emails included: 250,000`, `Status: Paid`, ``, `Thank you for building with dumah.`].join("\n");
-    const url = URL.createObjectURL(new Blob([invoice], { type: "text/plain;charset=utf-8;" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `dumah-invoice-${month.replace(/\s/g, "-").toLowerCase()}.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
   }
 
   function exportData(kind: "contacts" | "campaigns" | "json") {
@@ -232,15 +199,6 @@ export function SettingsView({
     URL.revokeObjectURL(url);
     notify(`${kind === "contacts" ? "Contacts" : "Campaigns"} exported.`);
   }
-
-  const invoices = [
-    { month: "December 2026", amount: 49 },
-    { month: "November 2026", amount: 49 },
-    { month: "October 2026", amount: 49 },
-    { month: "September 2026", amount: 49 },
-    { month: "August 2026", amount: 49 },
-    { month: "July 2026", amount: 49 },
-  ];
 
   return (
     <>
@@ -278,17 +236,10 @@ export function SettingsView({
 
               <section className="panel">
                 <div className="panel-header">
-                  <div><h2 className="panel-title">API keys</h2><p className="panel-sub">Secret keys call the API from your server. Each one is shown once, when it&rsquo;s created.</p></div>
+                  <div><h2 className="panel-title">API keys</h2><p className="panel-sub">The API doesn&rsquo;t accept keys yet; the admin login protects it. Secrets are shown once.</p></div>
                   <button className="btn btn-ghost btn-sm" onClick={() => setKeyCreateOpen(true)}><Plus size={13} />Create API key</button>
                 </div>
                 <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {!bannerDismissed && (
-                    <div className="info-banner">
-                      <KeyRound size={15} />
-                      <span>Secret keys are now shown only once. Your existing key keeps working as “Default”. Roll it if you need the value again.</span>
-                      <button className="icon-btn" style={{ marginLeft: "auto" }} onClick={() => setBannerDismissed(true)} aria-label="Dismiss"><X size={13} /></button>
-                    </div>
-                  )}
                   {freshKey && (
                     <div className="info-banner" style={{ borderColor: "rgba(127,178,133,0.4)", background: "var(--green-soft)" }}>
                       <Check size={15} style={{ color: "#8fd49a" }} />
@@ -308,7 +259,6 @@ export function SettingsView({
                             <td className="row-muted">{key.expiresAt ? "Scheduled" : "Never"}</td>
                             <td>
                               <span style={{ display: "flex", gap: 2, justifyContent: "flex-end" }}>
-                                <button className="icon-btn" aria-label="Copy key" onClick={() => copy(key.key, "Secret key", notify)}><Copy size={13} /></button>
                                 <button className="icon-btn" aria-label="Revoke key" onClick={() => revokeKey(key.id)}><Trash2 size={13} /></button>
                               </span>
                             </td>
@@ -327,7 +277,7 @@ export function SettingsView({
                         <button className="btn btn-ghost btn-xs" onClick={rollPublicKey}><Send size={11} />Roll</button>
                       </span>
                     </div>
-                    <p className="help" style={{ marginTop: 7 }}>Only tracks events, so it&rsquo;s safe to use in browser and app code.</p>
+                    <p className="help" style={{ marginTop: 7 }}>Event tracking with this key isn&rsquo;t implemented yet.</p>
                   </div>
                 </div>
               </section>
@@ -352,7 +302,7 @@ export function SettingsView({
           {tab === "team" && (
             <section className="panel">
               <div className="panel-header">
-                <div><h2 className="panel-title">Team</h2><p className="panel-sub">Who has access to this project, and what they can do.</p></div>
+                <div><h2 className="panel-title">Team</h2><p className="panel-sub">A record of your team. Roles aren&rsquo;t enforced; sign-in uses the admin password.</p></div>
                 <button className="btn btn-primary btn-sm" onClick={() => setInviteOpen(true)}><UserPlus size={13} />Invite member</button>
               </div>
               <div className="dtable-wrap">
@@ -396,102 +346,21 @@ export function SettingsView({
 
           {/* ---------- SECURITY ---------- */}
           {tab === "security" && (
-            <>
-              <section className="panel">
-                <div className="panel-body" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <span className="stat-icon" style={{ width: 34, height: 34, borderRadius: 9 }}><ShieldCheck size={16} /></span>
-                    <div><strong style={{ fontSize: 12.5, color: "#e8e8e8" }}>Two-factor authentication</strong><p className="help" style={{ marginTop: 2 }}>Require a verification code from your authenticator app when signing in.</p></div>
-                  </div>
-                  <button className={classNames("switch", twoFactor && "on")} role="switch" aria-checked={twoFactor} aria-label="Toggle two-factor authentication" onClick={() => { setTwoFactor(!twoFactor); notify(twoFactor ? "Two-factor authentication disabled." : "Two-factor authentication enabled."); }}>
-                    <span className="switch-knob" />
-                  </button>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Active sessions</h2><p className="panel-sub">Devices currently signed in to this project.</p></div>
-                  <button className="btn btn-danger btn-sm" onClick={() => notify("All other sessions have been signed out.")}>Sign out others</button>
-                </div>
-                <div>
-                  {[
-                    { device: "MacBook Pro · Chrome", meta: "New York · this device · active now", icon: Monitor, current: true },
-                    { device: "iPhone 15 · Dumah mobile", meta: "New York · last active 3 days ago", icon: Smartphone, current: false },
-                    { device: "Windows PC · Chrome", meta: "Brooklyn · last active 2 weeks ago", icon: Monitor, current: false },
-                  ].map((session) => (
-                    <div key={session.device} className="activity-item">
-                      <span className="activity-icon"><session.icon size={15} /></span>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 12, color: "#dcdcdc", fontWeight: 560 }}>{session.device}</div>
-                        <div style={{ fontSize: 10.5, color: "#6f6f6f", marginTop: 2 }}>{session.meta}</div>
-                      </div>
-                      {session.current ? <span className="pill pill-active"><span className="dot" />Current</span> : <button className="btn btn-ghost btn-xs" onClick={() => notify("Session revoked.")}>Revoke</button>}
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Password</h2><p className="panel-sub">Update the password for your account.</p></div></div>
-                <form className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 13 }} onSubmit={(event) => { event.preventDefault(); notify("Password updated."); event.currentTarget.reset(); }}>
-                  <label className="field">Current password<input required type="password" className="input" autoComplete="current-password" placeholder="••••••••••" /></label>
-                  <label className="field">New password<input required type="password" minLength={10} className="input" autoComplete="new-password" placeholder="At least 10 characters" /></label>
-                  <div className="form-actions" style={{ padding: 0, borderTop: "none", justifyContent: "flex-start" }}><button type="submit" className="btn btn-primary btn-sm">Update password</button></div>
-                </form>
-              </section>
-            </>
+            <section className="panel">
+              <div className="panel-header"><div><h2 className="panel-title">Security</h2><p className="panel-sub">One admin password protects this install. Sessions last 7 days.</p></div></div>
+              <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <p className="help">To change the password, update DUMAH_ADMIN_PASSWORD on the server. Changing it signs everyone out.</p>
+                <p className="help">Two-factor authentication and per-device sessions aren&rsquo;t available yet. Cloudflare Access can add both in front of the app.</p>
+              </div>
+            </section>
           )}
 
           {/* ---------- BILLING ---------- */}
           {tab === "billing" && (
-            <>
-              <section className="panel">
-                <div className="panel-header">
-                  <div><h2 className="panel-title">Scale plan</h2><p className="panel-sub">$49 per month · up to {data.settings.monthlyLimit.toLocaleString()} emails · no contact limits</p></div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <span className="pill pill-active"><span className="dot" />Current plan</span>
-                    <button className="btn btn-ghost btn-sm" onClick={() => notify("You’re on the Scale plan. Contact sales for Enterprise.")}>Manage plan</button>
-                  </div>
-                </div>
-                <div className="panel-body">
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: "#8b8b8b", marginBottom: 7 }}>
-                    <span>{usage.toLocaleString()} of {data.settings.monthlyLimit.toLocaleString()} emails used</span><strong style={{ color: "#e5e5e5" }}>{usagePct}%</strong>
-                  </div>
-                  <div className="usage-bar"><i style={{ width: `${usagePct}%` }} /></div>
-                  <p className="help" style={{ marginTop: 8 }}>Your allowance resets on July 1, 2026. Need more room? <button className="text-link" onClick={() => notify("Our team will reach out within one business day.")}>Talk to us</button></p>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Payment method</h2><p className="panel-sub">The card we charge on the 1st of each month.</p></div>
-                  <button className="btn btn-ghost btn-sm" onClick={() => notify("Update your card from the Stripe billing portal — link emailed to alex@dumah.email.")}>Update</button>
-                </div>
-                <div className="panel-body" style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <span className="stat-icon" style={{ width: 44, height: 32, borderRadius: 6, fontSize: 9, fontWeight: 800, letterSpacing: 1 }}>VISA</span>
-                  <div><strong style={{ fontSize: 12, color: "#e5e5e5" }}>Visa ending in 4242</strong><p className="help" style={{ marginTop: 2 }}>Expires 08 / 27 · alex@dumah.email</p></div>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Billing history</h2><p className="panel-sub">Receipts for the last six months.</p></div></div>
-                <div className="dtable-wrap">
-                  <table className="dtable">
-                    <thead><tr><th>Invoice</th><th>Date</th><th>Amount</th><th>Status</th><th style={{ width: 48 }} /></tr></thead>
-                    <tbody>
-                      {invoices.map((invoice) => (
-                        <tr key={invoice.month}>
-                          <td><strong>{invoice.month}</strong></td>
-                          <td className="row-muted">{invoice.month.split(" ")[0]} 1</td>
-                          <td>${invoice.amount}.00</td>
-                          <td><StatusPill status="paid" /></td>
-                          <td style={{ textAlign: "right" }}><button className="icon-btn" aria-label={`Download invoice for ${invoice.month}`} onClick={() => downloadInvoice(invoice.month, invoice.amount)}><Download size={14} /></button></td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            </>
+            <section className="panel">
+              <div className="panel-header"><div><h2 className="panel-title">Billing</h2><p className="panel-sub">Self-hosted: no plan, payment method or invoices are connected.</p></div></div>
+              <div className="panel-body"><p className="help">You pay Cloudflare and your email provider directly.</p></div>
+            </section>
           )}
 
           {/* ---------- DOMAINS ---------- */}
@@ -499,44 +368,26 @@ export function SettingsView({
             <>
               <form className="panel" onSubmit={addDomain}>
                 <div className="panel-body" style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-                  <label className="field" style={{ flex: 1, minWidth: 240 }}>Add a domain<input className="input" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder="mail.example.com" autoComplete="off" /><span className="help">We&rsquo;ll generate the DNS records you need for SPF, DKIM and DMARC.</span></label>
+                  <label className="field" style={{ flex: 1, minWidth: 240 }}>Add a domain<input className="input" value={newDomain} onChange={(event) => setNewDomain(event.target.value)} placeholder="mail.example.com" autoComplete="off" /><span className="help">Saved as pending until an email provider is connected.</span></label>
                   <button type="submit" className="btn btn-primary" disabled={!newDomain.trim()}><Plus size={14} />Add domain</button>
                 </div>
               </form>
 
               {data.domains.length === 0 && (
-                <div className="panel empty"><div className="empty-icon"><Globe size={19} strokeWidth={1.6} /></div><h3>No domains yet</h3><p>Add a domain and we&rsquo;ll verify it so you can send from your own address.</p></div>
+                <div className="panel empty"><div className="empty-icon"><Globe size={19} strokeWidth={1.6} /></div><h3>No domains yet</h3><p>Record the domain you plan to send from.</p></div>
               )}
 
               {data.domains.map((domain) => (
                 <section key={domain.id} className="panel">
                   <div className="panel-header">
-                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <span className="stat-icon" style={{ width: 34, height: 34, borderRadius: 9 }}><Globe size={16} /></span>
-                      <div>
-                        <h2 className="panel-title">{domain.domain}</h2>
-                        <p className="panel-sub">{domain.status === "verified" ? "Verified and ready to send" : "Awaiting DNS propagation — add these records at your DNS provider"}</p>
-                      </div>
+                    <div>
+                      <h2 className="panel-title">{domain.domain}</h2>
+                      <p className="panel-sub">DNS records and verification will come from your email provider, which isn&rsquo;t connected yet.</p>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <StatusPill status={domain.status} />
-                      {domain.status === "pending" && <button className="btn btn-primary btn-sm" onClick={() => verifyDomain(domain.id)}><Check size={13} />Verify now</button>}
                       <button className="icon-btn" aria-label={`Delete ${domain.domain}`} onClick={() => deleteDomain(domain.id)}><Trash2 size={14} /></button>
                     </div>
-                  </div>
-                  <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                    {[
-                      { type: "MX", name: `mail.${domain.domain}`, value: "route.dumah.email · priority 10" },
-                      { type: "TXT", name: domain.domain, value: "v=spf1 include:dumah.email ~all" },
-                      { type: "TXT", name: `dumah._domainkey.${domain.domain}`, value: "v=DKIM1; k=rsa; p=MIGfMA0GCSq…" },
-                      { type: "TXT", name: `_dmarc.${domain.domain}`, value: "v=DMARC1; p=quarantine; rua=mailto:dmarc@dumah.email" },
-                    ].map((record) => (
-                      <div key={record.type + record.name} className="dns-row">
-                        <span className="pill" style={{ minWidth: 38, justifyContent: "center" }}>{record.type}</span>
-                        <div style={{ minWidth: 0, flex: 1 }}><code>{record.name}</code><br /><code style={{ color: "#7f7f7f" }}>{record.value}</code></div>
-                        <button className="icon-btn" aria-label="Copy record" onClick={() => copy(`${record.type} ${record.name} ${record.value}`, "DNS record", notify)}><Copy size={13} /></button>
-                      </div>
-                    ))}
                   </div>
                 </section>
               ))}
@@ -545,52 +396,17 @@ export function SettingsView({
 
           {/* ---------- SMTP ---------- */}
           {tab === "smtp" && (
-            <>
-              <section className="panel">
-                <div className="panel-body" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                    <span className="stat-icon" style={{ width: 34, height: 34, borderRadius: 9 }}><Server size={16} /></span>
-                    <div><strong style={{ fontSize: 12.5, color: "#e8e8e8" }}>SMTP relay</strong><p className="help" style={{ marginTop: 2 }}>Send from any tool, framework or legacy app that speaks SMTP.</p></div>
+            <section className="panel">
+              <div className="panel-header"><div><h2 className="panel-title">SMTP relay</h2><p className="panel-sub">Not available yet: this install doesn&rsquo;t run an SMTP server.</p></div></div>
+              <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                {["Host", "Port", "Username", "Password"].map((label) => (
+                  <div key={label} className="copy-row">
+                    <span style={{ fontSize: 10.5, color: "#8b8b8b", width: 76, flexShrink: 0 }}>{label}</span>
+                    <code style={{ flex: 1 }}>Not configured</code>
                   </div>
-                  <button className={classNames("switch", smtpEnabled && "on")} role="switch" aria-checked={smtpEnabled} aria-label="Toggle SMTP relay" onClick={() => { setSmtpEnabled(!smtpEnabled); notify(smtpEnabled ? "SMTP relay disabled." : "SMTP relay enabled."); }}>
-                    <span className="switch-knob" />
-                  </button>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Connection details</h2><p className="panel-sub">Point your mail client here. STARTTLS on port 587, or SMTPS on 465.</p></div>
-                  <button className="text-link" onClick={() => notify("SMTP password rotated. Update your servers with the new one.")}>Generate new password</button>
-                </div>
-                <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  {[
-                    { label: "Host", value: "smtp.dumah.email" },
-                    { label: "Port", value: "587 · STARTTLS (or 465 · SMTPS)" },
-                    { label: "Username", value: "smtp@dumah.email" },
-                  ].map((row) => (
-                    <div key={row.label} className="copy-row">
-                      <span style={{ fontSize: 10.5, color: "#8b8b8b", width: 76, flexShrink: 0 }}>{row.label}</span>
-                      <code style={{ flex: 1 }}>{row.value}</code>
-                      <button className="icon-btn" aria-label={`Copy ${row.label}`} onClick={() => copy(row.value, row.label, notify)}><Copy size={13} /></button>
-                    </div>
-                  ))}
-                  <div className="copy-row">
-                    <span style={{ fontSize: 10.5, color: "#8b8b8b", width: 76, flexShrink: 0 }}>Password</span>
-                    <code style={{ flex: 1 }}>{smtpPasswordVisible ? "smtp_9f2e4c7a1b8d6e5f0a3c" : "••••••••••••••••••••••••"}</code>
-                    <button className="icon-btn" aria-label={smtpPasswordVisible ? "Hide password" : "Show password"} onClick={() => setSmtpPasswordVisible(!smtpPasswordVisible)}><KeyRound size={13} /></button>
-                    <button className="icon-btn" aria-label="Copy password" onClick={() => copy("smtp_9f2e4c7a1b8d6e5f0a3c", "SMTP password", notify)}><Copy size={13} /></button>
-                  </div>
-                </div>
-              </section>
-
-              <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Send a test email</h2><p className="panel-sub">We&rsquo;ll deliver it through the relay in a few seconds.</p></div></div>
-                <form className="panel-body" style={{ display: "flex", gap: 10, flexWrap: "wrap" }} onSubmit={(event) => { event.preventDefault(); if (!testEmail.trim()) return; notify(`Test email sent to ${testEmail.trim()}.`); setTestEmail(""); }}>
-                  <input className="input" type="email" required value={testEmail} onChange={(event) => setTestEmail(event.target.value)} placeholder="you@example.com" style={{ flex: 1, minWidth: 220 }} aria-label="Test recipient" />
-                  <button type="submit" className="btn btn-primary"><Send size={13} />Send test</button>
-                </form>
-              </section>
-            </>
+                ))}
+              </div>
+            </section>
           )}
 
           {/* ---------- DATA ---------- */}
@@ -617,10 +433,10 @@ export function SettingsView({
               </section>
 
               <section className="panel">
-                <div className="panel-header"><div><h2 className="panel-title">Data retention</h2><p className="panel-sub">How long raw event logs (opens, clicks, bounces) are kept.</p></div></div>
+                <div className="panel-header"><div><h2 className="panel-title">Data retention</h2><p className="panel-sub">Automatic cleanup isn&rsquo;t available yet. Data stays until you delete it.</p></div></div>
                 <div className="panel-body" style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap" }}>
-                  <label className="field" style={{ flex: 1, minWidth: 220 }}>Keep event data<select className="select" value={retention} onChange={(event) => setRetention(event.target.value)}><option value="keep">Forever (default)</option><option value="1y">1 year</option><option value="90d">90 days</option></select></label>
-                  <button className="btn btn-ghost" onClick={() => notify("Data retention updated.")}><Save size={13} />Save</button>
+                  <label className="field" style={{ flex: 1, minWidth: 220 }}>Keep event data<select disabled className="select" value={retention} onChange={(event) => setRetention(event.target.value)}><option value="keep">Forever (default)</option><option value="1y">1 year</option><option value="90d">90 days</option></select></label>
+                  <button className="btn btn-ghost" disabled><Save size={13} />Save</button>
                 </div>
               </section>
 
@@ -649,7 +465,7 @@ export function SettingsView({
         </form>
       </Modal>
 
-      <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite a member" description="They’ll get an email with a link to join this project.">
+      <Modal open={inviteOpen} onClose={() => setInviteOpen(false)} title="Invite a member" description="Adds them to the list. Invitation emails aren’t available yet.">
         <form onSubmit={invite}>
           <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
             <label className="field">Email address *<input autoFocus required type="email" className="input" value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="teammate@example.com" /></label>
