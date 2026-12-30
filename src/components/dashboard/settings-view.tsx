@@ -70,6 +70,16 @@ export function SettingsView({
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"Admin" | "Member" | "Viewer">("Member");
   const [newDomain, setNewDomain] = useState("");
+  const [relayOpen, setRelayOpen] = useState(false);
+  const [relayName, setRelayName] = useState("");
+  const [relayProvider, setRelayProvider] = useState<"ses" | "postmark" | "resend" | "powermta">("ses");
+  const [relayTransport, setRelayTransport] = useState<"http" | "smtp-bridge">("http");
+  const [relayEndpoint, setRelayEndpoint] = useState("");
+  const [relayRegion, setRelayRegion] = useState("");
+  const [relayPool, setRelayPool] = useState("");
+  const [relaySecret, setRelaySecret] = useState("");
+  const [relaySecret2, setRelaySecret2] = useState("");
+  const [relayRate, setRelayRate] = useState("");
   const [retention, setRetention] = useState("keep");
 
   async function saveGeneral() {
@@ -171,6 +181,59 @@ export function SettingsView({
       await apiRequest(`/api/domains/${id}`, { method: "DELETE" });
       await onRefresh();
       notify("Domain removed.");
+    } catch (error) {
+      notify((error as Error).message, "error");
+    }
+  }
+
+  async function createRelay(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      await apiRequest("/api/relays", {
+        method: "POST",
+        body: JSON.stringify({
+          name: relayName,
+          provider: relayProvider,
+          transport: relayTransport,
+          endpoint: relayEndpoint,
+          region: relayRegion || null,
+          poolName: relayPool || null,
+          authSecretRef: relaySecret,
+          secretRef: relaySecret2 || null,
+          maxMessagesPerSecond: Number(relayRate) || 0,
+          enabled: true,
+        }),
+      });
+      await onRefresh();
+      setRelayOpen(false);
+      setRelayName("");
+      setRelayEndpoint("");
+      setRelayRegion("");
+      setRelayPool("");
+      setRelaySecret("");
+      setRelaySecret2("");
+      setRelayRate("");
+      notify("Relay added. Set its secrets in the Worker environment.");
+    } catch (error) {
+      notify((error as Error).message, "error");
+    }
+  }
+
+  async function setRelayEnabled(id: number, enabled: boolean) {
+    try {
+      await apiRequest(`/api/relays/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) });
+      await onRefresh();
+      notify(enabled ? "Relay enabled." : "Relay disabled.");
+    } catch (error) {
+      notify((error as Error).message, "error");
+    }
+  }
+
+  async function deleteRelay(id: number) {
+    try {
+      await apiRequest(`/api/relays/${id}`, { method: "DELETE" });
+      await onRefresh();
+      notify("Relay deleted.");
     } catch (error) {
       notify((error as Error).message, "error");
     }
@@ -396,17 +459,69 @@ export function SettingsView({
 
           {/* ---------- SMTP ---------- */}
           {tab === "smtp" && (
-            <section className="panel">
-              <div className="panel-header"><div><h2 className="panel-title">SMTP relay</h2><p className="panel-sub">Not available yet: this install doesn&rsquo;t run an SMTP server.</p></div></div>
-              <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {["Host", "Port", "Username", "Password"].map((label) => (
-                  <div key={label} className="copy-row">
-                    <span style={{ fontSize: 10.5, color: "#8b8b8b", width: 76, flexShrink: 0 }}>{label}</span>
-                    <code style={{ flex: 1 }}>Not configured</code>
+            <>
+              <section className="panel">
+                <div className="panel-header">
+                  <div><h2 className="panel-title">Relays</h2><p className="panel-sub">How email leaves this project. Credentials live in the Worker environment, never in the database.</p></div>
+                  <button className="btn btn-primary btn-sm" onClick={() => setRelayOpen(true)}><Plus size={13} />Add relay</button>
+                </div>
+                {data.relays.length === 0 ? (
+                  <div className="empty">
+                    <div className="empty-icon"><Server size={19} strokeWidth={1.6} /></div>
+                    <h3>No relays configured</h3>
+                    <p>Add a provider (SES, Postmark, Resend) or an HTTPS bridge to a VPS that can reach port 25. Sending is impossible until one exists.</p>
+                    <div className="empty-actions"><button className="btn btn-primary btn-sm" onClick={() => setRelayOpen(true)}><Plus size={13} />Add relay</button></div>
                   </div>
-                ))}
-              </div>
-            </section>
+                ) : (
+                  <div className="dtable-wrap">
+                    <table className="dtable">
+                      <thead><tr><th>Relay</th><th>Provider</th><th>Credential</th><th>Status</th><th style={{ width: 110 }} /></tr></thead>
+                      <tbody>
+                        {data.relays.map((relay) => (
+                          <tr key={relay.id}>
+                            <td><strong>{relay.name}</strong><span className="row-muted" style={{ display: "block" }}>{relay.transport}{relay.region ? ` · ${relay.region}` : ""}{relay.poolName ? ` · ${relay.poolName}` : ""}</span></td>
+                            <td>{relay.provider}</td>
+                            <td><code className="mono" style={{ fontSize: 10, color: "#8b8b8b" }}>{relay.authSecretRef}</code></td>
+                            <td><StatusPill status={relay.enabled ? "active" : "paused"} /></td>
+                            <td style={{ textAlign: "right" }}>
+                              <span style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
+                                <button className="btn btn-ghost btn-xs" onClick={() => setRelayEnabled(relay.id, !relay.enabled)}>{relay.enabled ? "Disable" : "Enable"}</button>
+                                <button className="icon-btn" aria-label={`Delete ${relay.name}`} onClick={() => deleteRelay(relay.id)}><Trash2 size={14} /></button>
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="panel">
+                <div className="panel-header"><div><h2 className="panel-title">Routing</h2><p className="panel-sub">Which relay handles which recipients. Rules are edited in the database for now.</p></div></div>
+                <div className="panel-body">
+                  {data.settings.routing.length === 0 ? (
+                    <p className="help">No routing rules — every recipient uses the first enabled relay.</p>
+                  ) : (
+                    data.settings.routing.map((rule, index) => (
+                      <div key={index} className="dns-row" style={{ marginBottom: 8 }}>
+                        <code>{rule.recipientDomains.join(", ")}</code>
+                        <span style={{ marginLeft: "auto" }} className="pill">{rule.provider}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+
+              <section className="panel">
+                <div className="panel-header"><div><h2 className="panel-title">Suppressions</h2><p className="panel-sub">Addresses that will never be emailed again.</p></div></div>
+                <div className="panel-body" style={{ display: "flex", gap: 18, flexWrap: "wrap" }}>
+                  <div><div style={{ fontSize: 9, color: "#6f6f6f", textTransform: "uppercase", letterSpacing: 0.6 }}>Hard bounces</div><div style={{ fontSize: 18, fontWeight: 650 }}>{data.suppressionCounts.hardBounce}</div></div>
+                  <div><div style={{ fontSize: 9, color: "#6f6f6f", textTransform: "uppercase", letterSpacing: 0.6 }}>Complaints</div><div style={{ fontSize: 18, fontWeight: 650 }}>{data.suppressionCounts.complaint}</div></div>
+                  <div><div style={{ fontSize: 9, color: "#6f6f6f", textTransform: "uppercase", letterSpacing: 0.6 }}>Flagged invalid</div><div style={{ fontSize: 18, fontWeight: 650 }}>{data.suppressionCounts.sharmotaInvalid}</div></div>
+                </div>
+              </section>
+            </>
           )}
 
           {/* ---------- DATA ---------- */}
@@ -461,6 +576,34 @@ export function SettingsView({
           <div className="modal-foot">
             <button type="button" className="btn btn-ghost" onClick={() => setKeyCreateOpen(false)}>Cancel</button>
             <button type="submit" className="btn btn-primary"><KeyRound size={13} />Create key</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={relayOpen} onClose={() => setRelayOpen(false)} title="Add relay" description="The credential itself is stored as a Worker secret, never in the database.">
+        <form onSubmit={createRelay}>
+          <div className="panel-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="field-row">
+              <label className="field">Name *<input autoFocus required className="input" value={relayName} onChange={(event) => setRelayName(event.target.value)} placeholder="e.g., SES production" /></label>
+              <label className="field">Provider<select className="select" value={relayProvider} onChange={(event) => setRelayProvider(event.target.value as typeof relayProvider)}><option value="ses">Amazon SES</option><option value="postmark">Postmark</option><option value="resend">Resend</option><option value="powermta">PowerMTA (via bridge)</option></select></label>
+            </div>
+            <div className="field-row">
+              <label className="field">Transport<select className="select" value={relayTransport} onChange={(event) => setRelayTransport(event.target.value as typeof relayTransport)}><option value="http">HTTPS API</option><option value="smtp-bridge">SMTP bridge (VPS)</option></select></label>
+              <label className="field">Endpoint<input className="input" value={relayEndpoint} onChange={(event) => setRelayEndpoint(event.target.value)} placeholder={relayTransport === "smtp-bridge" ? "https://bridge.example.com/send" : "https://api.postmarkapp.com/email"} /></label>
+            </div>
+            <div className="field-row">
+              <label className="field">Region<input className="input" value={relayRegion} onChange={(event) => setRelayRegion(event.target.value)} placeholder="us-east-1 (SES only)" /></label>
+              <label className="field">Pool / stream<input className="input" value={relayPool} onChange={(event) => setRelayPool(event.target.value)} placeholder="Configuration set or message stream" /></label>
+            </div>
+            <div className="field-row">
+              <label className="field">Credential secret name *<input required className="input" value={relaySecret} onChange={(event) => setRelaySecret(event.target.value)} placeholder="SES_ACCESS_KEY_ID" /><span className="help">The name of the secret that holds the key.</span></label>
+              <label className="field">Second secret name<input className="input" value={relaySecret2} onChange={(event) => setRelaySecret2(event.target.value)} placeholder="SES_SECRET_ACCESS_KEY" /></label>
+            </div>
+            <label className="field">Max messages per second<input className="input" type="number" min={0} value={relayRate} onChange={(event) => setRelayRate(event.target.value)} placeholder="0 = unlimited" /></label>
+          </div>
+          <div className="modal-foot">
+            <button type="button" className="btn btn-ghost" onClick={() => setRelayOpen(false)}>Cancel</button>
+            <button type="submit" className="btn btn-primary"><Plus size={13} />Add relay</button>
           </div>
         </form>
       </Modal>

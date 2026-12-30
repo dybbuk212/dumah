@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS send_jobs (
+CREATE TABLE send_jobs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
   workspace_id INTEGER NOT NULL,
@@ -14,9 +14,10 @@ CREATE TABLE IF NOT EXISTS send_jobs (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_send_jobs_campaign ON send_jobs(campaign_id);
-CREATE INDEX IF NOT EXISTS idx_send_jobs_status ON send_jobs(status);
-CREATE TABLE IF NOT EXISTS send_log (
+CREATE INDEX idx_send_jobs_campaign ON send_jobs(campaign_id);
+CREATE INDEX idx_send_jobs_status ON send_jobs(status);
+
+CREATE TABLE send_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   campaign_id INTEGER NOT NULL,
   contact_id INTEGER NOT NULL,
@@ -31,6 +32,6 @@ CREATE TABLE IF NOT EXISTS send_log (
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE(campaign_id, contact_id, job_id)
 );
-CREATE INDEX IF NOT EXISTS idx_send_log_job ON send_log(job_id);
-CREATE INDEX IF NOT EXISTS idx_send_log_campaign ON send_log(campaign_id);
-CREATE INDEX IF NOT EXISTS idx_send_log_status ON send_log(status);
+CREATE INDEX idx_send_log_job ON send_log(job_id);
+CREATE INDEX idx_send_log_campaign ON send_log(campaign_id);
+CREATE INDEX idx_send_log_status ON send_log(status);

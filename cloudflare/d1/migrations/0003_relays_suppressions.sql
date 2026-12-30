@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS relays (
+CREATE TABLE relays (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   provider TEXT NOT NULL,
@@ -13,19 +13,20 @@ CREATE TABLE IF NOT EXISTS relays (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE TABLE IF NOT EXISTS suppressions (
+
+CREATE TABLE suppressions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  email TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
   reason TEXT NOT NULL,
   source TEXT NOT NULL,
   detail TEXT NOT NULL DEFAULT '',
   expires_at TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE(email)
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_suppressions_email ON suppressions(email);
-CREATE INDEX IF NOT EXISTS idx_suppressions_expires ON suppressions(expires_at);
-CREATE TABLE IF NOT EXISTS bounce_events (
+CREATE INDEX idx_suppressions_email ON suppressions(email);
+CREATE INDEX idx_suppressions_expires ON suppressions(expires_at);
+
+CREATE TABLE bounce_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   provider TEXT NOT NULL,
   message_id TEXT,
@@ -38,7 +39,8 @@ CREATE TABLE IF NOT EXISTS bounce_events (
   raw TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
-CREATE INDEX IF NOT EXISTS idx_bounce_events_email ON bounce_events(email);
+CREATE INDEX idx_bounce_events_email ON bounce_events(email);
+
 ALTER TABLE domains ADD COLUMN default_relay_id INTEGER REFERENCES relays(id);
 ALTER TABLE domains ADD COLUMN dkim_selector TEXT;
 ALTER TABLE workspace_settings ADD COLUMN default_relay_id INTEGER REFERENCES relays(id);

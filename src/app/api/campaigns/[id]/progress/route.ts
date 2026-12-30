@@ -1,16 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getStore } from "@/lib/storage";
+import { parseId } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
-type Context = { params: Promise<{ id: string }> };
 
-export async function GET(_request: NextRequest, { params }: Context) {
-  const { id } = await params;
+export async function GET(_request: NextRequest, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const { id } = await context.params;
+  const campaignId = parseId(id);
+  if (!campaignId) return NextResponse.json({ error: "Invalid campaign id." }, { status: 400 });
+
   const store = await getStore();
-  const job = await store.getLatestSendJobForCampaign(Number(id));
+  const job = await store.getLatestSendJobForCampaign(campaignId);
   if (!job) return NextResponse.json({ progress: null });
+
   const done = job.sent + job.failed + job.suppressed + job.skipped;
-  const percent = job.total > 0 ? Math.round((done / job.total) * 100) : 100;
   return NextResponse.json({
     jobId: job.id,
     status: job.status,
@@ -20,7 +23,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
     failed: job.failed,
     suppressed: job.suppressed,
     skipped: job.skipped,
-    percentComplete: percent,
+    percentComplete: job.total > 0 ? Math.round((done / job.total) * 100) : 100,
     startedAt: job.startedAt,
     completedAt: job.completedAt,
   });

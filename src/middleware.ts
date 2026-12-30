@@ -1,44 +1,54 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { authConfig, constantTimeEqual, SESSION_COOKIE, verifySessionCookie } from "@/lib/auth/session";
+import { SESSION_COOKIE, adminPassword, authRequired, constantTimeEqual, sessionSecret, verifySessionCookie } from "@/lib/auth/session";
 
-// middleware.ts (not proxy.ts) on purpose: the Cloudflare adapter fully supports it.
-const PUBLIC_PATHS = new Set([
-  "/login",
-  "/api/health",
-  "/api/auth/login",
-  "/api/auth/logout",
-  "/api/auth/me",
-  "/api/unsubscribe",
-]);
+// middleware.ts (not proxy.ts) on purpose: the Cloudflare adapter fully
+// supports it, while proxy.ts support is still experimental.
+const PUBLIC_API = new Set(["/api/health", "/api/auth/login", "/api/auth/logout", "/api/auth/me", "/api/unsubscribe"]);
 const WEBHOOK_PREFIX = "/api/webhooks/";
+const LOGIN_PATH = "/login";
 
-export async function middleware(request: NextRequest) {
-  const { pathname } = request.nextUrl;
-  const auth = authConfig();
-  if (!auth.enabled || PUBLIC_PATHS.has(pathname) || pathname.startsWith(WEBHOOK_PREFIX)) return NextResponse.next();
+export const config = {
+  // Exact file names only: matching on extension would let /api/anything.svg skip the check.
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico$|icon\\.svg$|dumah-mark\\.svg$|dumah-mark-light\\.svg$).*)"],
+};
 
-  if (await isAuthorized(request, auth)) return NextResponse.next();
+export async function middleware(request: NextRequest): Promise<NextResponse> {
+  const pathname = request.nextUrl.pathname;
+  if (!authRequired()) {
+    // No sign-in needed, so nobody should land on the password form.
+    return pathname === LOGIN_PATH ? NextResponse.redirect(new URL("/", request.url)) : NextResponse.next();
+  }
+  if (pathname === LOGIN_PATH) return NextResponse.next();
+  if (PUBLIC_API.has(pathname)) return NextResponse.next();
+  if (pathname.startsWith(WEBHOOK_PREFIX)) return NextResponse.next();
+
+  if (await isAuthorized(request)) return NextResponse.next();
 
   if (pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "Unauthorized", code: "AUTH_REQUIRED" }, { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="dumah"' } });
+    return NextResponse.json(
+      { error: "Unauthorized", code: "AUTH_REQUIRED" },
+      { status: 401, headers: { "WWW-Authenticate": 'Bearer realm="dumah"' } },
+    );
   }
-  const loginUrl = new URL("/login", request.url);
+
+  const loginUrl = new URL(LOGIN_PATH, request.url);
   if (pathname !== "/") loginUrl.searchParams.set("next", pathname);
   return NextResponse.redirect(loginUrl);
 }
 
-async function isAuthorized(request: NextRequest, auth: ReturnType<typeof authConfig>): Promise<boolean> {
-  if (!auth.configured) return false;
-  const header = request.headers.get("authorization");
-  if (header) {
-    const [scheme, ...rest] = header.split(" ");
-    if (scheme?.toLowerCase() === "bearer" && (await constantTimeEqual(rest.join(" ").trim(), auth.password))) return true;
+async function isAuthorized(request: NextRequest): Promise<boolean> {
+  const authorization = request.headers.get("authorization");
+  if (authorization) {
+    const [scheme, ...rest] = authorization.split(" ");
+    if (scheme.toLowerCase() === "bearer") {
+      const provided = rest.join(" ").trim();
+      // DUMAH_API_KEY is the current name; DUMAH_ADMIN_PASSWORD still works.
+      const expected = adminPassword();
+      if (expected && (await constantTimeEqual(provided, expected))) return true;
+    }
   }
-  const cookie = request.cookies.get(SESSION_COOKIE)?.value;
-  if (cookie && (await verifySessionCookie(cookie, auth.secret))) return true;
-  return false;
-}
 
-export const config = {
-  matcher: ["/((?!_next/|icon.svg|dumah-mark.svg|dumah-mark-light.svg).*)"],
-};
+  const cookie = request.cookies.get(SESSION_COOKIE)?.value;
+  const secret = sessionSecret();
+  return Boolean(cookie && secret && (await verifySessionCookie(cookie, secret)));
+}

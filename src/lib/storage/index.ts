@@ -6,15 +6,23 @@ import type { WorkspaceStore } from "@/lib/storage/types";
 
 let postgresStore: PostgresStore | null = null;
 
-/** D1 when a Workers context or an explicit env is present; PostgreSQL otherwise. */
+/**
+ * Resolves the store for the current runtime.
+ *
+ * Pass the Workers env explicitly from queue handlers, where there is no
+ * request context for getCloudflareContext() to read. Route handlers can call
+ * getStore() with no argument.
+ */
 export async function getStore(env?: { DUMAH_DB?: D1Database }): Promise<WorkspaceStore> {
-  try {
-    const context = getCloudflareContext();
-    if (context?.env?.DUMAH_DB) return new D1Store(context.env.DUMAH_DB as D1Database);
-  } catch {
-    // Local Node.js and standard PostgreSQL deployments do not have a Workers context.
-  }
   if (env?.DUMAH_DB) return new D1Store(env.DUMAH_DB);
+
+  try {
+    const { env: cloudflareEnv } = getCloudflareContext();
+    if (cloudflareEnv.DUMAH_DB) return new D1Store(cloudflareEnv.DUMAH_DB);
+  } catch {
+    // Local Node.js and standard PostgreSQL deployments have no Workers context.
+  }
+
   postgresStore ??= new PostgresStore();
   return postgresStore;
 }

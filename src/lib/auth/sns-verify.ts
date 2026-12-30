@@ -14,12 +14,19 @@ export type SnsEnvelope = {
   SigningCertURL: string;
 };
 
-export async function verifySnsEnvelope(env: SnsEnvelope): Promise<boolean> {
-  if (!env?.SigningCertURL || !SNS_CERT_URL_RE.test(env.SigningCertURL)) return false;
-  const certRes = await fetch(env.SigningCertURL);
-  if (!certRes.ok) return false;
-  const pem = await certRes.text();
-  const fields = buildStringToSign(env);
+/**
+ * Verifies an SNS envelope before we trust anything inside it. The certificate
+ * URL is pinned to amazonaws.com so an attacker cannot point us at their own
+ * certificate. node:crypto is imported lazily so this module stays cheap to
+ * load on the hot path.
+ */
+export async function verifySnsEnvelope(envelope: SnsEnvelope): Promise<boolean> {
+  if (!SNS_CERT_URL_RE.test(envelope.SigningCertURL)) return false;
+
+  const certificateResponse = await fetch(envelope.SigningCertURL);
+  if (!certificateResponse.ok) return false;
+  const pem = await certificateResponse.text();
+
   const { createPublicKey, createVerify } = await import("node:crypto");
   let key;
   try {
@@ -27,33 +34,37 @@ export async function verifySnsEnvelope(env: SnsEnvelope): Promise<boolean> {
   } catch {
     return false;
   }
-  const verify = createVerify("RSA-SHA256");
-  verify.update(fields, "utf8");
+
+  const verify = createVerify(envelope.SignatureVersion === "1" ? "RSA-SHA1" : "RSA-SHA256");
+  verify.update(buildStringToSign(envelope), "utf8");
   verify.end();
   try {
-    return verify.verify(key, env.Signature, "base64");
+    return verify.verify(key, envelope.Signature, "base64");
   } catch {
     return false;
   }
 }
 
-function buildStringToSign(env: SnsEnvelope): string {
+function buildStringToSign(envelope: SnsEnvelope): string {
   const parts: string[] = [];
-  parts.push("Message", env.Message);
-  parts.push("MessageId", env.MessageId);
-  if (env.Type === "Notification") {
-    if (env.Subject !== undefined) parts.push("Subject", env.Subject);
-    parts.push("Timestamp", env.Timestamp);
-    parts.push("TopicArn", env.TopicArn);
-    parts.push("Type", env.Type);
+  parts.push("Message", envelope.Message);
+  parts.push("MessageId", envelope.MessageId);
+  if (envelope.Type === "Notification") {
+    if (envelope.Subject !== undefined) parts.push("Subject", envelope.Subject);
+    parts.push("Timestamp", envelope.Timestamp);
+    parts.push("TopicArn", envelope.TopicArn);
+    parts.push("Type", envelope.Type);
   } else {
-    parts.push("SubscribeURL", env.SubscribeURL ?? "");
-    parts.push("Timestamp", env.Timestamp);
-    parts.push("Token", env.Token ?? "");
-    parts.push("TopicArn", env.TopicArn);
-    parts.push("Type", env.Type);
+    parts.push("SubscribeURL", envelope.SubscribeURL ?? "");
+    parts.push("Timestamp", envelope.Timestamp);
+    parts.push("Token", envelope.Token ?? "");
+    parts.push("TopicArn", envelope.TopicArn);
+    parts.push("Type", envelope.Type);
   }
-  let out = "";
-  for (let i = 0; i < parts.length; i += 2) out += `${parts[i]}\n${parts[i + 1]}\n`;
-  return out;
+
+  let output = "";
+  for (let index = 0; index < parts.length; index += 2) {
+    output += `${parts[index]}\n${parts[index + 1]}\n`;
+  }
+  return output;
 }

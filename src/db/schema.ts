@@ -90,11 +90,11 @@ export const workspaceSettings = pgTable("workspace_settings", {
   domain: text("domain").notNull().default("dumah.email"),
   plan: text("plan").notNull().default("Scale"),
   monthlyLimit: integer("monthly_limit").notNull().default(250000),
-  defaultRelayId: integer("default_relay_id"),
-  routing: text("routing").notNull().default("[]"),
   publicKey: text("public_key"),
   emailTracking: text("email_tracking").notNull().default("enabled"),
   customerLanguage: text("customer_language").notNull().default("English (US)"),
+  defaultRelayId: integer("default_relay_id"),
+  routing: text("routing").notNull().default("[]"),
 });
 
 export const segments = pgTable("segments", {
@@ -161,6 +161,20 @@ export const suppressions = pgTable("suppressions", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+export const bounceEvents = pgTable("bounce_events", {
+  id: serial("id").primaryKey(),
+  provider: text("provider").notNull(),
+  messageId: text("message_id"),
+  email: text("email").notNull(),
+  eventType: text("event_type").notNull(),
+  bounceType: text("bounce_type"),
+  bounceSubtype: text("bounce_subtype"),
+  smtpCode: text("smtp_code"),
+  smtpResponse: text("smtp_response"),
+  raw: text("raw"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const sendJobs = pgTable("send_jobs", {
   id: serial("id").primaryKey(),
   campaignId: integer("campaign_id").notNull(),
@@ -194,8 +208,7 @@ export const sendLog = pgTable("send_log", {
 });
 
 export const schema = {
-  campaigns, contacts, workflows, templates, activities, dailyMetrics, workspaceSettings, segments, apiKeys, teamMembers, domains,
-  relays, suppressions, sendJobs, sendLog,
+  campaigns, contacts, workflows, templates, activities, dailyMetrics, workspaceSettings, segments, apiKeys, teamMembers, domains, relays, suppressions, bounceEvents, sendJobs, sendLog,
 };
 
 export type Campaign = typeof campaigns.$inferSelect;
@@ -209,3 +222,7 @@ export type Segment = typeof segments.$inferSelect;
 export type ApiKey = typeof apiKeys.$inferSelect;
 export type TeamMember = typeof teamMembers.$inferSelect;
 export type Domain = typeof domains.$inferSelect;
+export type Relay = typeof relays.$inferSelect;
+export type SuppressionRow = typeof suppressions.$inferSelect;
+export type SendJobRow = typeof sendJobs.$inferSelect;
+export type SendLogRow = typeof sendLog.$inferSelect;

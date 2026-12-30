@@ -164,15 +164,18 @@ export type DashboardView =
 export type SettingsTab = "general" | "team" | "security" | "billing" | "domains" | "smtp" | "data";
 
 // ============================================================
-// Relay / transport
+// Mail delivery: relays, suppressions, send jobs
 // ============================================================
+
 export type RelayProvider = "ses" | "postmark" | "resend" | "powermta";
 export type RelayTransport = "http" | "smtp-bridge";
+
 export type RelayRoutingRule = {
   recipientDomains: string[];
   provider: RelayProvider;
   relayId?: number;
 };
+
 export type RelayConfig = {
   id: number;
   name: string;
@@ -181,6 +184,7 @@ export type RelayConfig = {
   endpoint: string;
   region: string | null;
   poolName: string | null;
+  /** Name of the secret that holds the provider credential. Never the credential itself. */
   authSecretRef: string;
   secretRef: string | null;
   maxMessagesPerSecond: number;
@@ -188,11 +192,9 @@ export type RelayConfig = {
   createdAt: string;
   updatedAt: string;
 };
+
 export type RelayInput = Omit<RelayConfig, "id" | "createdAt" | "updatedAt">;
 
-// ============================================================
-// Suppressions
-// ============================================================
 export type SuppressionReason =
   | "hard_bounce"
   | "complaint"
@@ -200,6 +202,7 @@ export type SuppressionReason =
   | "sharmota_invalid"
   | "sharmota_role"
   | "manual";
+
 export type Suppression = {
   id: number;
   email: string;
@@ -209,14 +212,13 @@ export type Suppression = {
   expiresAt: string | null;
   createdAt: string;
 };
+
 export type SuppressionInput = Pick<Suppression, "email" | "reason" | "source" | "detail"> & {
   expiresAt?: string | null;
 };
 
-// ============================================================
-// Send jobs / send log
-// ============================================================
 export type SendJobStatus = "queued" | "sending" | "sent" | "partial" | "failed" | "cancelled";
+
 export type SendJob = {
   id: number;
   campaignId: number;
@@ -233,7 +235,9 @@ export type SendJob = {
   createdAt: string;
   updatedAt: string;
 };
+
 export type SendLogStatus = "pending" | "sent" | "failed" | "suppressed" | "skipped";
+
 export type SendLog = {
   id: number;
   campaignId: number;
@@ -248,6 +252,7 @@ export type SendLog = {
   createdAt: string;
   updatedAt: string;
 };
+
 export type SendQueueMessage = {
   v: 1;
   campaignId: number;

@@ -1,11 +1,18 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import type { Campaign, Contact, Domain, RelayConfig, SendQueueMessage, WorkspaceSettings } from "@/lib/types";
+import type {
+  Campaign,
+  Contact,
+  Domain,
+  RelayConfig,
+  SendQueueMessage,
+  WorkspaceSettings,
+} from "@/lib/types";
 import { sendCampaignEmail } from "@/lib/mail/send";
 import { mintUnsubscribeToken } from "@/lib/mail/unsub-token";
 import { getStore } from "@/lib/storage";
 import type { WorkspaceStore } from "@/lib/storage/types";
 
-export type ProcessOutcome = "sent" | "failed" | "suppressed" | "skipped";
+export type ProcessOutcome = "sent" | "failed" | "suppressed" | "skipped" | "duplicate";
 export type ProcessResult = { outcome: ProcessOutcome; jobId: number };
 
 export type BatchCache = {
@@ -20,83 +27,140 @@ export function createBatchCache(): BatchCache {
   return { campaigns: new Map(), contacts: new Map() };
 }
 
-export type QueueEnv = Record<string, unknown> & { UNSUB_SECRET: string; DUMAH_DB?: D1Database };
+export type QueueEnv = Record<string, unknown> & {
+  UNSUB_SECRET: string;
+  DUMAH_DB?: D1Database;
+};
 
-function contextEnv(env: QueueEnv): Record<string, string | undefined> {
-  const fromProcess = typeof process !== "undefined" ? (process.env as Record<string, string | undefined>) : {};
-  const fromEnv: Record<string, string | undefined> = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (typeof value === "string") fromEnv[key] = value;
-  }
-  return { ...fromProcess, ...fromEnv };
-}
+/** A claim older than this is treated as a crashed send and retried. */
+const STALE_CLAIM_MS = 10 * 60 * 1000;
 
 export async function processOne(msg: SendQueueMessage, env: QueueEnv, cache: BatchCache = createBatchCache()): Promise<ProcessResult> {
-  const store = await getStore(env.DUMAH_DB ? { DUMAH_DB: env.DUMAH_DB } : undefined);
+  const store = await getStore(env);
   const job = await store.getSendJob(msg.jobId);
+
   if (job?.status === "cancelled") {
     await store.insertSendLog({
-      campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId,
-      email: `contact-${msg.contactId}`, status: "skipped", error: "job cancelled",
+      campaignId: msg.campaignId,
+      contactId: msg.contactId,
+      jobId: msg.jobId,
+      email: `contact-${msg.contactId}`,
+      status: "skipped",
+      error: "job cancelled",
     });
     return { outcome: "skipped", jobId: msg.jobId };
   }
+
   const claimed = await store.claimSendLog({
-    campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId, email: `contact-${msg.contactId}`,
+    campaignId: msg.campaignId,
+    contactId: msg.contactId,
+    jobId: msg.jobId,
+    email: `contact-${msg.contactId}`,
   });
+
   if (!claimed) {
     const existing = await store.getSendLog(msg.campaignId, msg.contactId, msg.jobId);
     if (existing?.status === "sent") return { outcome: "sent", jobId: msg.jobId };
     if (existing?.status === "suppressed") return { outcome: "suppressed", jobId: msg.jobId };
     if (existing?.status === "skipped") return { outcome: "skipped", jobId: msg.jobId };
+    if (existing?.status === "pending") {
+      // Another worker holds this claim. Re-sending here would double-send, so
+      // report a duplicate and let the handler skip counting it.
+      const ageMs = Date.now() - new Date(existing.updatedAt).getTime();
+      if (!Number.isFinite(ageMs) || ageMs < STALE_CLAIM_MS) {
+        return { outcome: "duplicate", jobId: msg.jobId };
+      }
+      // Stale claim: the previous attempt died. Fall through and retry.
+    }
+    // "failed" or a stale "pending" falls through to a fresh attempt.
   }
+
   const ctx = await loadContext(msg.campaignId, msg.contactId, store, cache);
   if (!ctx) {
     await store.completeSendLog({
-      campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId,
-      email: `contact-${msg.contactId}`, status: "skipped", error: "context missing",
+      campaignId: msg.campaignId,
+      contactId: msg.contactId,
+      jobId: msg.jobId,
+      email: `contact-${msg.contactId}`,
+      status: "skipped",
+      error: "context missing",
     });
     return { outcome: "skipped", jobId: msg.jobId };
   }
+
   const { campaign, contact, settings, domain, relays } = ctx;
+
   await store.completeSendLog({
-    campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId, email: contact.email, status: "pending",
+    campaignId: msg.campaignId,
+    contactId: msg.contactId,
+    jobId: msg.jobId,
+    email: contact.email,
+    status: "pending",
   });
+
   const suppressed = await store.filterSuppressed([contact.email]);
   if (suppressed.length > 0) {
     await store.completeSendLog({
-      campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId,
-      email: contact.email, status: "suppressed", error: "suppressed before send",
+      campaignId: msg.campaignId,
+      contactId: msg.contactId,
+      jobId: msg.jobId,
+      email: contact.email,
+      status: "suppressed",
+      error: "suppressed before send",
     });
     return { outcome: "suppressed", jobId: msg.jobId };
   }
+
   try {
     const unsubscribeToken = await mintUnsubscribeToken(campaign.id, contact.id, env.UNSUB_SECRET);
     const result = await sendCampaignEmail(
       { campaign, contact, settings, workspaceId: String(settings.id), unsubscribeToken },
-      { relays, settings, domain, workspaceId: String(settings.id), env: contextEnv(env) },
+      {
+        relays,
+        settings,
+        domain,
+        workspaceId: String(settings.id),
+        env: env as Record<string, string>,
+        spamGate: env.SPAM_GATE === "true",
+      },
     );
     await store.completeSendLog({
-      campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId, email: contact.email,
-      status: "sent", messageId: result.messageId, relayId: result.relayId, provider: result.provider,
+      campaignId: msg.campaignId,
+      contactId: msg.contactId,
+      jobId: msg.jobId,
+      email: contact.email,
+      status: "sent",
+      messageId: result.messageId,
+      relayId: result.relayId,
+      provider: result.provider,
     });
     return { outcome: "sent", jobId: msg.jobId };
   } catch (error) {
-    const errMsg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-    if (isHardBounceError(errMsg)) {
+    const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+    if (isHardBounceError(message)) {
       await store.suppress({
-        email: contact.email.toLowerCase(), reason: "hard_bounce",
-        source: "provider_send_error", detail: errMsg.slice(0, 500),
+        email: contact.email.toLowerCase(),
+        reason: "hard_bounce",
+        source: "provider_send_error",
+        detail: message.slice(0, 500),
       });
       await store.completeSendLog({
-        campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId,
-        email: contact.email, status: "suppressed", error: errMsg.slice(0, 500),
+        campaignId: msg.campaignId,
+        contactId: msg.contactId,
+        jobId: msg.jobId,
+        email: contact.email,
+        status: "suppressed",
+        error: message.slice(0, 500),
       });
       return { outcome: "suppressed", jobId: msg.jobId };
     }
     await store.completeSendLog({
-      campaignId: msg.campaignId, contactId: msg.contactId, jobId: msg.jobId,
-      email: contact.email, status: "failed", error: errMsg.slice(0, 1000),
+      campaignId: msg.campaignId,
+      contactId: msg.contactId,
+      jobId: msg.jobId,
+      email: contact.email,
+      status: "failed",
+      error: message.slice(0, 1000),
     });
     throw error;
   }
@@ -106,6 +170,7 @@ async function loadContext(campaignId: number, contactId: number, store: Workspa
   if (!cache.settings) cache.settings = await store.getSettings();
   if (cache.domain === undefined) cache.domain = await store.getVerifiedDomain();
   if (!cache.relays) cache.relays = await store.listRelays();
+
   let campaign = cache.campaigns.get(campaignId);
   if (campaign === undefined) {
     campaign = await store.getCampaign(campaignId);
@@ -116,6 +181,7 @@ async function loadContext(campaignId: number, contactId: number, store: Workspa
     contact = await store.getContact(contactId);
     cache.contacts.set(contactId, contact);
   }
+
   if (!campaign || !contact || !cache.settings || !cache.domain) return null;
   return { campaign, contact, settings: cache.settings, domain: cache.domain, relays: cache.relays ?? [] };
 }

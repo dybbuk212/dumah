@@ -22,7 +22,8 @@ Dumah is an independent product implementation inspired by [useplunk/plunk](http
 - TypeScript
 - Tailwind CSS 4 and a custom Dumah design system
 - Drizzle ORM with PostgreSQL
-- Cloudflare D1 through OpenNext for Cloudflare
+- Cloudflare D1 + Queues through OpenNext for Cloudflare
+- SES, Postmark, Resend and an optional VPS SMTP bridge over HTTPS
 - Lucide icons and custom SVG data visualizations
 
 ## Local development
@@ -62,7 +63,6 @@ Open [http://localhost:3000](http://localhost:3000).
 ```bash
 npx next typegen
 npm exec tsc -- --noEmit --pretty false
-npm test
 npm run build
 npm run start
 ```
@@ -71,13 +71,13 @@ The health endpoint is available at `/api/health`.
 
 ## Cloudflare Workers + D1
 
-Dumah uses D1 when the `DUMAH_DB` binding is present, and PostgreSQL (`DATABASE_URL`) otherwise.
+Dumah uses D1 when the `DUMAH_DB` binding is present, and PostgreSQL (`DATABASE_URL`) otherwise. Sending runs on Cloudflare Queues, so it only works on Workers.
 
 ### One-time setup
 
 ```bash
 npx wrangler login
-npx wrangler d1 create dumah-email          # paste the database_id into wrangler.jsonc, then commit
+npx wrangler d1 create dumah-email     # paste the database_id into wrangler.jsonc, then commit
 npx wrangler queues create dumah-send
 npx wrangler queues create dumah-send-dlq
 ```
@@ -88,17 +88,13 @@ npx wrangler queues create dumah-send-dlq
 npm ci
 npx wrangler d1 migrations apply DUMAH_DB --remote
 npx opennextjs-cloudflare build
-npx opennextjs-cloudflare deploy
-npx wrangler secret put DUMAH_API_KEY          # 12+ characters: login password + bearer token
-npx wrangler secret put DUMAH_SESSION_SECRET   # 32+ characters: openssl rand -base64 48
+npx wrangler deploy
+npx wrangler secret put DUMAH_API_KEY          # admin password + bearer token (12+ chars)
+npx wrangler secret put DUMAH_SESSION_SECRET   # 32+ chars: openssl rand -base64 48
 npx wrangler secret put UNSUB_SECRET           # one-click unsubscribe tokens
-npx wrangler secret put SES_ACCESS_KEY_ID      # or RESEND_API_KEY / POSTMARK_SERVER_TOKEN
-npx wrangler secret put SES_SECRET_ACCESS_KEY
-npx wrangler secret put POSTMARK_WEBHOOK_SECRET
-npx wrangler secret put RESEND_WEBHOOK_SECRET
 ```
 
-OpenNext copies values from local `.env*` files into the bundle, so keep secrets out of them when deploying from your machine.
+`worker.ts` is the entry point: it wraps the OpenNext fetch handler and adds the queue consumer. `opennextjs-cloudflare build` only generates `.open-next/worker.js`; it does not rewrite `wrangler.jsonc`.
 
 ### Deploy from Git (Workers Builds)
 
@@ -106,21 +102,39 @@ OpenNext copies values from local `.env*` files into the bundle, so keep secrets
 | --- | --- |
 | Worker name | `dumah-email` (must match `wrangler.jsonc`) |
 | Build command | `npx opennextjs-cloudflare build` |
-| Deploy command | `npx wrangler d1 migrations apply DUMAH_DB --remote && npx opennextjs-cloudflare deploy` |
+| Deploy command | `npx wrangler d1 migrations apply DUMAH_DB --remote && npx wrangler deploy` |
 
 Add **D1: Edit** to the API token Workers Builds uses; the generated token does not include it.
-Add the two secrets under **Settings → Variables and Secrets** (runtime), not under build variables.
+Add secrets under **Settings → Variables and Secrets** (runtime), not under build variables.
 
 ### Local Workers preview
 
 ```bash
-cp .dev.vars.example .dev.vars   # then edit both values
+cp .dev.vars.example .dev.vars   # then edit the values
 npx wrangler d1 migrations apply DUMAH_DB --local
-npx opennextjs-cloudflare build && npx opennextjs-cloudflare preview
+npx opennextjs-cloudflare build && npx wrangler dev
 ```
 
 A new database is empty apart from settings and starter templates. For sample records on a throwaway database:
 `npx wrangler d1 execute DUMAH_DB --local --file=cloudflare/d1/demo-data.sql`
+
+### Sending
+
+1. Add a relay in **Settings → SMTP** (SES, Postmark, Resend, or an HTTPS bridge to a VPS that can reach port 25).
+2. Set the credential it names as a Worker secret (`npx wrangler secret put SES_ACCESS_KEY_ID`, etc.).
+3. Verify a sending domain, then use **Send** on a campaign.
+
+Sending is HTTPS-only from Workers — port 25 is not reachable, so PowerMTA is only usable through the bridge.
+
+### Webhooks
+
+| Provider | Endpoint | Auth |
+| --- | --- | --- |
+| SES | `/api/webhooks/ses` | SNS signature (verified) |
+| Postmark | `/api/webhooks/postmark?t=<secret>` | shared secret in the URL |
+| Resend | `/api/webhooks/resend` | Svix signature (verified) |
+
+Hard bounces and complaints suppress the address automatically.
 
 ## Git and CI
 
@@ -163,44 +177,25 @@ public/                Dumah brand assets
 - `POST /api/workflows` — create a workflow
 - `PATCH/DELETE /api/workflows/:id` — update or delete a workflow
 - `PATCH /api/settings` — update workspace settings
+- `POST /api/campaigns/:id/preflight` — recipient counts, suppression and verification check
+- `POST /api/campaigns/:id/send` — create a send job and enqueue recipients
+- `GET /api/campaigns/:id/progress` — send job progress
+- `POST /api/campaigns/:id/cancel` — cancel a running send job
+- `POST /api/relays` / `PATCH|DELETE /api/relays/:id` — manage relays
+- `POST /api/webhooks/ses|postmark|resend` — bounce and complaint ingestion
+- `POST /api/unsubscribe?t=` — one-click unsubscribe (RFC 8058)
+- `GET /api/auth/me` — whether the caller is signed in
 
-## Sending pipeline
+## What is not connected yet
 
-`POST /api/campaigns/:id/send` resolves the audience, filters suppressions, creates a
-`send_jobs` row and enqueues one `SendQueueMessage` per contact on the `SEND_QUEUE`
-binding. `worker.ts` (the Worker entry) passes HTTP to OpenNext and hands batches to
-`handleSendQueue`, which calls `processOne` per message:
-
-1. skip if the job was cancelled or the contact is already suppressed;
-2. claim `send_log` (`UNIQUE(campaign_id, contact_id, job_id)`) so retries are idempotent;
-3. compose the message (`src/lib/mail/compose.ts`): HTML → text, `List-Unsubscribe`
-   headers, VERP return path, `Message-ID`, `Feedback-ID`;
-4. pick a relay (`src/lib/mail/relay.ts`): routing rules → domain default → workspace default → first enabled;
-5. send over HTTPS: SES (SigV4 via `aws4fetch`), Postmark, Resend, or an optional
-   SMTP bridge on a VPS for PowerMTA;
-6. record the result and flush job counters; a 5xx hard-bounce reply suppresses the address.
-
-`GET /api/campaigns/:id/progress` reports counts and `POST /api/campaigns/:id/cancel`
-stops a running job. `POST /api/campaigns/:id/preflight` checks the audience with the
-optional Sharmota hygiene service before you send.
-
-Bounces and complaints arrive at `POST /api/webhooks/{ses,postmark,resend}` (SNS
-signature, shared-secret query token, Svix signature respectively) and land in
-`suppressions`, so a hard-bounced address is never mailed again. One-click unsubscribe
-links open `POST /api/unsubscribe?t=<signed token>` (RFC 8058).
-
-Transport notes: Cloudflare Workers cannot open port 25, so SES/Postmark/Resend must
-be called over HTTPS. PowerMTA + Storm + SpamScope are not part of this codebase; the
-only SMTP path is the `smtp-bridge` transport, which POSTs raw MIME to a VPS you run.
-
-### Configure a relay
-
-Relays live in the `relays` table (`provider`, `transport`, `authSecretRef`, `secretRef`,
-`region`, `poolName`, `maxMessagesPerSecond`, `enabled`). Point a domain or the
-workspace at one through `domains.default_relay_id` / `workspace_settings.default_relay_id`,
-or add per-recipient-domain rules in `workspace_settings.routing`
-(`[{"recipientDomains":["gmail.com"],"provider":"ses"}]`). Until a verified domain and
-an enabled relay exist, queued messages are logged as `skipped` (`context missing`).
+- **Domain verification.** Domains stay pending until a provider confirms them; SPF/DKIM/DMARC records are set in your DNS zone and provider console.
+- **Soft-bounce promotion.** Transient bounces are logged in `send_log` but do not auto-suppress after N consecutive failures.
+- **Rate limiting on `/api/auth/login`.** There is a 400 ms delay on failed attempts. Add a Cloudflare rate-limiting rule for that path, or put Cloudflare Access in front.
+- **Address verification (Sharmota).** Preflight skips it unless `SHARMOTA_API_URL` is set. Mode B (SMTP RCPT) needs a VPS with port 25.
+- **API-key authentication and public event tracking.** Keys can be issued but no route accepts them yet.
+- **Roles.** There is a single admin password; team roles are a record only.
+- **Sign-in.** Off when no password is configured (local and preview). Always on for Cloudflare, because `wrangler.jsonc` sets `DUMAH_REQUIRE_AUTH` to `true`.
+- Campaign type, description, sender fields and tracking choice are not saved yet.
 
 ## Attribution
 

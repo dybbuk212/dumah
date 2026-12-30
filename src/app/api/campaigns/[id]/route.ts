@@ -1,18 +1,43 @@
 import { getStore } from "@/lib/storage";
-import { badJson, readJson } from "@/lib/http";
+import { parseId, readJsonBody, stringField } from "@/lib/validate";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 
+const MAX = { name: 200, subject: 300, audience: 100, content: 100_000 };
+
 export async function PATCH(request: Request, { params }: Context) {
+  const { id } = await params;
+  const campaignId = parseId(id);
+  if (!campaignId) return NextResponse.json({ error: "Invalid campaign id." }, { status: 400 });
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+
+  const input: Record<string, string | number> = {};
+  for (const key of ["name", "subject", "audience"] as const) {
+    const value = stringField(parsed.body[key]);
+    if (value === "") continue;
+    if (value.length > MAX[key]) {
+      return NextResponse.json({ error: `${key} must be at most ${MAX[key]} characters.` }, { status: 400 });
+    }
+    input[key] = value;
+  }
+  if (typeof parsed.body.content === "string") {
+    if (parsed.body.content.length > MAX.content) {
+      return NextResponse.json({ error: "The email body is too long." }, { status: 400 });
+    }
+    input.content = parsed.body.content;
+  }
+  for (const key of ["recipients", "delivered", "opens", "clicks"] as const) {
+    const value = parsed.body[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
+    input[key] = Math.floor(value);
+  }
+
   try {
-    const { id } = await params;
-    const body = await readJson(request);
-    if (body === null) return badJson();
-    const input: Record<string, unknown> = {};
-    for (const key of ["name", "subject", "audience", "content"] as const) if (typeof body[key] === "string") input[key] = body[key].trim();
-    const campaign = await (await getStore()).updateCampaign(Number(id), input);
+    const campaign = await (await getStore()).updateCampaign(campaignId, input);
     if (!campaign) return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
     return NextResponse.json(campaign);
   } catch (error) {
@@ -22,9 +47,12 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
+  const { id } = await params;
+  const campaignId = parseId(id);
+  if (!campaignId) return NextResponse.json({ error: "Invalid campaign id." }, { status: 400 });
+
   try {
-    const { id } = await params;
-    const campaign = await (await getStore()).deleteCampaign(Number(id));
+    const campaign = await (await getStore()).deleteCampaign(campaignId);
     if (!campaign) return NextResponse.json({ error: "Campaign not found." }, { status: 404 });
     return NextResponse.json({ ok: true });
   } catch (error) {

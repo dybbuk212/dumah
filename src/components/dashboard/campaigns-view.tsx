@@ -16,6 +16,7 @@ import { useMemo, useState } from "react";
 import type { Campaign, CampaignStatus, DashboardData } from "@/lib/types";
 import { apiRequest } from "@/lib/client";
 import { Avatar, StatusPill, classNames, formatDate, relativeTime } from "@/components/ui";
+import { CampaignSendPanel } from "@/components/dashboard/campaign-send";
 
 type Notify = (message: string, tone?: "success" | "error") => void;
 
@@ -129,6 +130,7 @@ export function CampaignsView({
                   <StatusPill status={campaign.status} />
                 </div>
               </button>
+              <CampaignSendPanel campaign={campaign} notify={notify} onChanged={onRefresh} />
               <div className="campaign-card-foot">
                 <Avatar name={campaign.audience} size="sm" />
                 <span style={{ flex: 1, minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>

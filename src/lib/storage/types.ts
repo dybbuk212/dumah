@@ -9,6 +9,7 @@ import type {
   Segment,
   SegmentRule,
   SendJob,
+  SendJobStatus,
   SendLog,
   SendLogStatus,
   Suppression,
@@ -18,30 +19,7 @@ import type {
   WorkspaceSettings,
 } from "@/lib/types";
 
-export type SendJobInput = {
-  campaignId: number;
-  workspaceId: number;
-  total: number;
-};
-export type SendJobPatch = Partial<
-  Pick<SendJob, "status" | "enqueued" | "sent" | "failed" | "suppressed" | "skipped" | "startedAt" | "completedAt">
->;
-export type SendLogClaim = {
-  campaignId: number;
-  contactId: number;
-  jobId: number;
-  email: string;
-};
-export type SendLogComplete = SendLogClaim & {
-  status: SendLogStatus;
-  messageId?: string;
-  relayId?: number;
-  provider?: string;
-  error?: string;
-};
-
 export type CampaignInput = {
-  sentAt?: string | null;
   name: string;
   subject: string;
   audience?: string;
@@ -69,6 +47,34 @@ export type WorkflowInput = {
 export type SettingsInput = Partial<
   Omit<WorkspaceSettings, "id" | "plan" | "monthlyLimit" | "publicKey">
 > & { publicKey?: string };
+
+export type SendJobInput = {
+  campaignId: number;
+  workspaceId: number;
+  total: number;
+};
+
+export type SendJobPatch = Partial<
+  Pick<
+    SendJob,
+    "status" | "enqueued" | "sent" | "failed" | "suppressed" | "skipped" | "startedAt" | "completedAt"
+  >
+>;
+
+export type SendLogClaim = {
+  campaignId: number;
+  contactId: number;
+  jobId: number;
+  email: string;
+};
+
+export type SendLogComplete = SendLogClaim & {
+  status: SendLogStatus;
+  messageId?: string;
+  relayId?: number;
+  provider?: string;
+  error?: string;
+};
 
 export type SegmentInput = {
   name: string;
@@ -109,23 +115,27 @@ export interface WorkspaceStore {
   createRelay(input: RelayInput): Promise<RelayConfig>;
   updateRelay(id: number, input: Partial<RelayInput>): Promise<RelayConfig | null>;
   deleteRelay(id: number): Promise<boolean>;
+
   // Suppressions
   listSuppressions(): Promise<Suppression[]>;
   suppress(input: SuppressionInput): Promise<boolean>;
   unsuppress(email: string): Promise<boolean>;
   filterSuppressed(emails: string[]): Promise<string[]>;
+
   // Send jobs
   createSendJob(input: SendJobInput): Promise<SendJob>;
   updateSendJob(id: number, patch: SendJobPatch): Promise<SendJob | null>;
   getSendJob(id: number): Promise<SendJob | null>;
   getLatestSendJobForCampaign(campaignId: number): Promise<SendJob | null>;
+
   // Send log
   claimSendLog(input: SendLogClaim): Promise<boolean>;
   getSendLog(campaignId: number, contactId: number, jobId: number): Promise<SendLog | null>;
   completeSendLog(input: SendLogComplete): Promise<void>;
   insertSendLog(input: SendLogComplete): Promise<void>;
   countSendLogByStatus(jobId: number): Promise<Record<SendLogStatus, number>>;
-  // Targeted reads (avoid getDashboardData in the send hot path)
+
+  // Targeted reads, so the send hot path never loads the whole workspace
   getCampaign(id: number): Promise<Campaign | null>;
   getContact(id: number): Promise<Contact | null>;
   getSettings(): Promise<WorkspaceSettings>;

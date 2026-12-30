@@ -1,47 +1,58 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getStore } from "@/lib/storage";
+import { parseId } from "@/lib/validate";
 import { checkAddressesWithSharmota, isSuppressible, type SharmotaCheckResult } from "@/lib/hygiene/sharmota";
 
 export const dynamic = "force-dynamic";
-type Context = { params: Promise<{ id: string }> };
 
-export async function POST(_request: NextRequest, { params }: Context) {
-  const { id } = await params;
-  const campaignId = Number(id);
+/**
+ * Reports how many recipients a campaign would reach, and how many of them
+ * are already suppressed or look undeliverable. Nothing is sent or stored.
+ */
+export async function POST(_request: NextRequest, context: { params: Promise<{ id: string }> }): Promise<NextResponse> {
+  const { id } = await context.params;
+  const campaignId = parseId(id);
+  if (!campaignId) return NextResponse.json({ error: "Invalid campaign id." }, { status: 400 });
+
   const store = await getStore();
   const data = await store.getDashboardData();
-  const campaign = data.campaigns.find((item) => item.id === campaignId);
+  const campaign = data.campaigns.find((candidate) => candidate.id === campaignId);
   if (!campaign) return NextResponse.json({ error: "Campaign not found" }, { status: 404 });
 
-  const subscriberBase = data.contacts.filter((contact) => contact.status === "subscribed");
-  const segment = data.segments.find((entry) => entry.name === campaign.audience);
-  const audience = segment ? subscriberBase.filter((contact) => contact.segment === segment.name) : subscriberBase;
+  const segment = data.segments.find((candidate) => candidate.name === campaign.audience);
+  let audience = segment ? data.contacts.filter((contact) => contact.segment === segment.name) : data.contacts;
+  audience = audience.filter((contact) => contact.status === "subscribed");
   const statusSkipped = data.contacts.length - audience.length;
 
   const audienceEmails = audience.map((contact) => contact.email.toLowerCase());
   const suppressedEmails = new Set(await store.filterSuppressed(audienceEmails));
   const live = audience.filter((contact) => !suppressedEmails.has(contact.email.toLowerCase()));
   const alreadySuppressed = audience.length - live.length;
-  const uniqueEmails = Array.from(new Set(live.map((contact) => contact.email.toLowerCase())));
 
+  const uniqueEmails = Array.from(new Set(live.map((contact) => contact.email.toLowerCase())));
   let flagged: SharmotaCheckResult[] = [];
   let cacheHits = 0;
   let cacheMisses = 0;
   if (uniqueEmails.length > 0 && process.env.SHARMOTA_API_URL) {
-    const batch = await checkAddressesWithSharmota(uniqueEmails);
+    const batch = await checkAddressesWithSharmota(uniqueEmails, {
+      url: process.env.SHARMOTA_API_URL,
+      token: process.env.SHARMOTA_TOKEN,
+      mode: process.env.SHARMOTA_MODE,
+    });
     flagged = batch.results.filter(isSuppressible);
     cacheHits = batch.cacheHits;
     cacheMisses = batch.cacheMisses;
   }
 
+  const sharmotaSuppressed = flagged.length;
   return NextResponse.json({
     campaignId,
     totalAudience: audience.length,
     alreadySuppressed,
     statusSkipped,
     checkedBySharmota: uniqueEmails.length,
-    sharmotaSuppressed: flagged.length,
-    clean: live.length - flagged.length,
+    sharmotaSuppressed,
+    clean: live.length - sharmotaSuppressed,
     flagged,
     cacheHits,
     cacheMisses,

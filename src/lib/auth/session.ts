@@ -4,63 +4,66 @@ export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 export type SessionPayload = { sub: string; iat: number; exp: number };
 
 const encoder = new TextEncoder();
-
-async function sign(secret: string, payloadJson: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(payloadJson));
-  return btoa(String.fromCharCode(...new Uint8Array(sig)));
-}
+const toBase64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const fromBase64 = (value: string) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
 
 export async function mintSessionCookie(secret: string, subject = "admin"): Promise<{ cookie: string; maxAge: number }> {
-  const payload: SessionPayload = { sub: subject, iat: Date.now(), exp: Date.now() + SESSION_TTL_SECONDS * 1000 };
+  const payload: SessionPayload = {
+    sub: subject,
+    iat: Date.now(),
+    exp: Date.now() + SESSION_TTL_SECONDS * 1000,
+  };
   const payloadJson = JSON.stringify(payload);
-  const payloadB64 = btoa(payloadJson);
-  return { cookie: `${payloadB64}.${await sign(secret, payloadJson)}`, maxAge: SESSION_TTL_SECONDS };
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(payloadJson));
+  return { cookie: `${btoa(payloadJson)}.${toBase64(new Uint8Array(signature))}`, maxAge: SESSION_TTL_SECONDS };
 }
 
 export async function verifySessionCookie(cookie: string, secret: string): Promise<boolean> {
   const parts = cookie.split(".");
   if (parts.length !== 2) return false;
-  const [payloadB64, sigB64] = parts;
+  const [payloadBase64, signatureBase64] = parts;
+
+  let payloadJson: string;
+  let payload: SessionPayload;
   try {
-    const payloadJson = atob(payloadB64);
-    const payload = JSON.parse(payloadJson) as SessionPayload;
-    if (!payload.sub || !payload.exp || payload.exp < Date.now()) return false;
-    const expected = await sign(secret, payloadJson);
-    return constantTimeEqualString(sigB64, expected);
+    payloadJson = atob(payloadBase64);
+    payload = JSON.parse(payloadJson) as SessionPayload;
+  } catch {
+    return false;
+  }
+  if (!payload.sub || !payload.exp || payload.exp < Date.now()) return false;
+
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  try {
+    return await crypto.subtle.verify("HMAC", key, fromBase64(signatureBase64), encoder.encode(payloadJson));
   } catch {
     return false;
   }
 }
 
+/** Constant-time comparison via fixed-length digests, so length leaks nothing. */
 export async function constantTimeEqual(a: string, b: string): Promise<boolean> {
-  const da = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(a)));
-  const db = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(b)));
-  let diff = 0;
-  for (let i = 0; i < da.length; i += 1) diff |= da[i] ^ db[i];
-  return diff === 0 && a.length === b.length;
+  const digestA = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(a)));
+  const digestB = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(b)));
+  let difference = 0;
+  for (let index = 0; index < digestA.length; index += 1) difference |= digestA[index] ^ digestB[index];
+  return difference === 0;
 }
 
-function constantTimeEqualString(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
+/** Empty when no password is configured. Credentials never live in source. */
+export const adminPassword = () => process.env.DUMAH_API_KEY || process.env.DUMAH_ADMIN_PASSWORD || "";
+export const sessionSecret = () => process.env.DUMAH_SESSION_SECRET || "";
 
 /**
- * Auth is on when DUMAH_REQUIRE_AUTH is "true" (set in wrangler.jsonc, so a
- * Cloudflare deploy fails closed) or when a password is configured locally.
- * The bearer token / login password is DUMAH_API_KEY (DUMAH_ADMIN_PASSWORD is
- * accepted as an alias).
+ * Whether visitors must sign in.
+ *   DUMAH_REQUIRE_AUTH="true"   always (set in wrangler.jsonc, so Cloudflare stays locked)
+ *   DUMAH_REQUIRE_AUTH="false"  never
+ *   not set                     only when a password is configured (local and preview)
  */
-export function authConfig() {
-  const password = process.env.DUMAH_API_KEY || process.env.DUMAH_ADMIN_PASSWORD || "";
-  const secret = process.env.DUMAH_SESSION_SECRET ?? "";
-  return {
-    enabled: process.env.DUMAH_REQUIRE_AUTH === "true" || password !== "",
-    configured: password.length >= 12 && secret.length >= 32,
-    password,
-    secret,
-  };
+export function authRequired(): boolean {
+  const flag = process.env.DUMAH_REQUIRE_AUTH;
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  return adminPassword() !== "";
 }

@@ -8,17 +8,13 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "cf:build": "opennextjs-cloudflare build",
-    "cf:deploy": "wrangler deploy"
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@cloudflare/workers-types": "^5.20261227.1",
     "@fontsource-variable/inter": "^6.0.1",
     "@fontsource-variable/manrope": "^6.0.0",
     "@opennextjs/cloudflare": "^1.20.19",
-    "@types/nodemailer": "^8.0.2",
-    "@vitest/coverage-v8": "^5.1.2",
     "aws4fetch": "^1.0.20",
     "dotenv": "17.3.1",
     "drizzle-orm": "0.45.2",
@@ -36,9 +32,11 @@
   "devDependencies": {
     "@tailwindcss/postcss": "4.1.17",
     "@types/node": "22.19.15",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "8.18.0",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
     "eslint-config-next": "16.4.6",

@@ -1,36 +1,35 @@
 import { getStore } from "@/lib/storage";
-import { badJson, readJson } from "@/lib/http";
-import { SEGMENT_OPTIONS, stringField, validName } from "@/lib/validate";
+import { parseId, readJsonBody, stringField } from "@/lib/validate";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 
+const MAX = { firstName: 100, lastName: 100, segment: 50 };
+
 export async function PATCH(request: Request, { params }: Context) {
-  const body = await readJson(request);
-  if (body === null) return badJson();
+  const { id } = await params;
+  const contactId = parseId(id);
+  if (!contactId) return NextResponse.json({ error: "Invalid contact id." }, { status: 400 });
+
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+
+  const input: Record<string, string> = {};
+  if (["subscribed", "unsubscribed", "pending"].includes(String(parsed.body.status))) {
+    input.status = String(parsed.body.status);
+  }
+  for (const key of ["firstName", "lastName", "segment"] as const) {
+    const value = stringField(parsed.body[key]);
+    if (value === "") continue;
+    if (value.length > MAX[key]) {
+      return NextResponse.json({ error: `${key} must be at most ${MAX[key]} characters.` }, { status: 400 });
+    }
+    input[key] = value;
+  }
+
   try {
-    const { id } = await params;
-    const input: Record<string, string> = {};
-    if (["subscribed", "unsubscribed", "pending"].includes(body.status as string)) input.status = body.status as string;
-    const firstName = stringField(body.firstName, "");
-    const lastName = stringField(body.lastName, "");
-    if (body.firstName !== undefined && !validName(firstName, true)) {
-      return NextResponse.json({ error: "First name must be 1–100 characters." }, { status: 400 });
-    }
-    if (body.lastName !== undefined && !validName(lastName, false)) {
-      return NextResponse.json({ error: "Last name must be at most 100 characters." }, { status: 400 });
-    }
-    if (body.firstName !== undefined) input.firstName = firstName;
-    if (body.lastName !== undefined) input.lastName = lastName;
-    const segment = stringField(body.segment, "");
-    if (body.segment !== undefined) {
-      if (!SEGMENT_OPTIONS.includes(segment as (typeof SEGMENT_OPTIONS)[number])) {
-        return NextResponse.json({ error: `Segment must be one of: ${SEGMENT_OPTIONS.join(", ")}.` }, { status: 400 });
-      }
-      input.segment = segment;
-    }
-    const contact = await (await getStore()).updateContact(Number(id), input);
+    const contact = await (await getStore()).updateContact(contactId, input);
     if (!contact) return NextResponse.json({ error: "Contact not found." }, { status: 404 });
     return NextResponse.json(contact);
   } catch (error) {
@@ -40,9 +39,12 @@ export async function PATCH(request: Request, { params }: Context) {
 }
 
 export async function DELETE(_request: Request, { params }: Context) {
+  const { id } = await params;
+  const contactId = parseId(id);
+  if (!contactId) return NextResponse.json({ error: "Invalid contact id." }, { status: 400 });
+
   try {
-    const { id } = await params;
-    const contact = await (await getStore()).deleteContact(Number(id));
+    const contact = await (await getStore()).deleteContact(contactId);
     if (!contact) return NextResponse.json({ error: "Contact not found." }, { status: 404 });
     return NextResponse.json({ ok: true });
   } catch (error) {
