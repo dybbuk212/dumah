@@ -177,10 +177,16 @@ export class PostgresStore implements WorkspaceStore {
     return serialize(workflow) as unknown as Workflow;
   }
 
-  async updateWorkflow(id: number, status: Workflow["status"]) {
-    const [workflow] = await db.update(workflows).set({ status, updatedAt: new Date() }).where(eq(workflows.id, id)).returning();
-    if (workflow) {
-      await db.insert(activities).values({ type: "workflow", title: `${workflow.name} was ${status}`, detail: `${workflow.entered.toLocaleString()} contacts entered this workflow` });
+  async updateWorkflow(id: number, input: Partial<WorkflowInput>) {
+    const updates: Partial<typeof workflows.$inferInsert> = { updatedAt: new Date() };
+    if (input.name !== undefined) updates.name = input.name;
+    if (input.description !== undefined) updates.description = input.description;
+    if (input.trigger !== undefined) updates.trigger = input.trigger;
+    if (input.status !== undefined) updates.status = input.status;
+
+    const [workflow] = await db.update(workflows).set(updates).where(eq(workflows.id, id)).returning();
+    if (workflow && input.status) {
+      await db.insert(activities).values({ type: "workflow", title: `${workflow.name} was ${input.status}`, detail: `${workflow.entered.toLocaleString()} contacts entered this workflow` });
     }
     return workflow ? (serialize(workflow) as unknown as Workflow) : null;
   }

@@ -1,30 +1,46 @@
 import { getStore } from "@/lib/storage";
 import type { SegmentRule } from "@/lib/types";
+import { readJsonBody, stringField } from "@/lib/validate";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
+const MAX = { name: 100, description: 300, value: 100 };
+const FIELDS = ["segment", "status", "emailDomain"] as const;
+const OPERATORS = ["is", "is_not", "contains"] as const;
+
 export async function POST(request: Request) {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+
+  const name = stringField(parsed.body.name);
+  const description = stringField(parsed.body.description);
+  const type = parsed.body.type === "manual" ? "manual" : "rules";
+
+  if (name.length === 0 || name.length > MAX.name) {
+    return NextResponse.json({ error: `Segment name must be 1-${MAX.name} characters.` }, { status: 400 });
+  }
+  if (description.length > MAX.description) {
+    return NextResponse.json({ error: `Description must be at most ${MAX.description} characters.` }, { status: 400 });
+  }
+
+  const rules: SegmentRule[] = Array.isArray(parsed.body.rules)
+    ? parsed.body.rules
+        .filter((rule): rule is SegmentRule => {
+          if (typeof rule !== "object" || rule === null) return false;
+          const candidate = rule as Partial<SegmentRule>;
+          return (
+            (FIELDS as readonly string[]).includes(String(candidate.field)) &&
+            (OPERATORS as readonly string[]).includes(String(candidate.operator)) &&
+            typeof candidate.value === "string"
+          );
+        })
+        .slice(0, 6)
+        .map((rule) => ({ ...rule, value: rule.value.slice(0, MAX.value) }))
+    : [];
+
   try {
-    const body = await request.json();
-    const name = String(body.name ?? "").trim();
-    if (!name) return NextResponse.json({ error: "Segment name is required." }, { status: 400 });
-    const type = body.type === "manual" ? "manual" : "rules";
-    const rules: SegmentRule[] = Array.isArray(body.rules)
-      ? body.rules
-          .filter((rule: unknown): rule is SegmentRule =>
-            typeof rule === "object" && rule !== null &&
-            ["segment", "status", "emailDomain"].includes(String((rule as SegmentRule).field)) &&
-            ["is", "is_not", "contains"].includes(String((rule as SegmentRule).operator)),
-          )
-          .slice(0, 6)
-      : [];
-    const segment = await (await getStore()).createSegment({
-      name,
-      description: String(body.description ?? "").trim(),
-      type,
-      rules,
-    });
+    const segment = await (await getStore()).createSegment({ name, description, type, rules });
     return NextResponse.json(segment, { status: 201 });
   } catch (error) {
     console.error("Failed to create segment", error);

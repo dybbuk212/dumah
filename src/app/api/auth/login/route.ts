@@ -12,8 +12,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const body = await request.json().catch(() => ({}));
-  if (!(await passwordMatches(String(body.password ?? "").slice(0, 256)))) {
+  const body = (await request.json().catch(() => null)) as { password?: unknown } | null;
+  if (!body || typeof body !== "object") {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+  if (!(await passwordMatches(typeof body.password === "string" ? body.password.slice(0, 256) : ""))) {
     await new Promise((resolve) => setTimeout(resolve, 600));
     return NextResponse.json({ error: "Wrong password." }, { status: 401 });
   }

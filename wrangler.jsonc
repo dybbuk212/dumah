@@ -16,7 +16,10 @@
       "migrations_dir": "cloudflare/d1/migrations"
     }
   ],
-  // Fail closed: without the two secrets the deployed app stays locked.
+  // Auth is on. If BOTH secrets are missing, every page 401s:
+  //   npx wrangler secret put DUMAH_ADMIN_PASSWORD   # 12+ characters
+  //   npx wrangler secret put DUMAH_SESSION_SECRET   # 32+ characters
+  // Set them under Settings > Variables and Secrets, never in this vars block.
   "vars": {
     "DUMAH_REQUIRE_AUTH": "true"
   },

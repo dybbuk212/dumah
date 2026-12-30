@@ -1,22 +1,23 @@
 import { getStore } from "@/lib/storage";
+import { isUniqueViolation, isValidDomain, readJsonBody, stringField } from "@/lib/validate";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const domainPattern = /^(?=.{4,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(\.[a-z0-9-]{1,63})+$/;
-
 export async function POST(request: Request) {
+  const parsed = await readJsonBody(request);
+  if (!parsed.ok) return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+
+  const domain = stringField(parsed.body.domain).toLowerCase();
+  if (!isValidDomain(domain)) {
+    return NextResponse.json({ error: "Please enter a valid domain, e.g. mail.example.com." }, { status: 400 });
+  }
+
   try {
-    const body = await request.json();
-    const domain = String(body.domain ?? "").trim().toLowerCase();
-    if (!domainPattern.test(domain)) {
-      return NextResponse.json({ error: "Please enter a valid domain, e.g. mail.example.com." }, { status: 400 });
-    }
     const created = await (await getStore()).createDomain(domain);
     return NextResponse.json(created, { status: 201 });
   } catch (error) {
-    const message = String(error);
-    if (message.includes("UNIQUE") || message.includes("duplicate key")) {
+    if (isUniqueViolation(error)) {
       return NextResponse.json({ error: "This domain is already added." }, { status: 409 });
     }
     console.error("Failed to add domain", error);

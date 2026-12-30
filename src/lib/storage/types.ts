@@ -57,7 +57,7 @@ export interface WorkspaceStore {
   updateContact(id: number, input: Partial<ContactInput>): Promise<Contact | null>;
   deleteContact(id: number): Promise<Contact | null>;
   createWorkflow(input: WorkflowInput): Promise<Workflow>;
-  updateWorkflow(id: number, status: Workflow["status"]): Promise<Workflow | null>;
+  updateWorkflow(id: number, input: Partial<WorkflowInput>): Promise<Workflow | null>;
   deleteWorkflow(id: number): Promise<Workflow | null>;
   updateSettings(input: SettingsInput): Promise<WorkspaceSettings | null>;
   createSegment(input: SegmentInput): Promise<Segment>;

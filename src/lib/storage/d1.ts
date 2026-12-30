@@ -195,10 +195,14 @@ export class D1Store implements WorkspaceStore {
     return mapWorkflow(row);
   }
 
-  async updateWorkflow(id: number, status: Workflow["status"]) {
+  async updateWorkflow(id: number, input: Partial<WorkflowInput>) {
+    const columns: Record<string, string> = { name: "name", description: "description", trigger: "trigger", status: "status" };
+    const entries = Object.entries(input).filter(([key, value]) => key in columns && value !== undefined) as Array<[string, string]>;
     const now = new Date().toISOString();
-    const row = await this.database.prepare("UPDATE workflows SET status = ?, updated_at = ? WHERE id = ? RETURNING *").bind(status, now, id).first<WorkflowRow>();
-    if (row) await this.logActivity("workflow", `${row.name} was ${status}`, `${row.entered.toLocaleString()} contacts entered this workflow`);
+    const assignments = entries.length ? `${entries.map(([key]) => `${columns[key]} = ?`).join(", ")}, ` : "";
+    const binds = entries.map(([, value]) => value);
+    const row = await this.database.prepare(`UPDATE workflows SET ${assignments}updated_at = ? WHERE id = ? RETURNING *`).bind(...binds, now, id).first<WorkflowRow>();
+    if (row && input.status) await this.logActivity("workflow", `${row.name} was ${input.status}`, `${row.entered.toLocaleString()} contacts entered this workflow`);
     return row ? mapWorkflow(row) : null;
   }
 
