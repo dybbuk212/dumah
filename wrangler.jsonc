@@ -12,7 +12,7 @@
     {
       "binding": "DUMAH_DB",
       "database_name": "dumah-email",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "database_id": "f87f6abe-9e38-42f0-b569-f660174663f9",
       "migrations_dir": "cloudflare/d1/migrations"
     }
   ],
