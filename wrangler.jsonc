@@ -33,7 +33,7 @@
   },
   "vars": {
     // Auth is on. If BOTH secrets below are missing, every page 401s.
-    "DUMAH_REQUIRE_AUTH": "true"
+    "DUMAH_REQUIRE_AUTH": "false"
   },
   "observability": { "enabled": true }
   // ============================================================
