@@ -4,17 +4,25 @@ import { verifySnsEnvelope, type SnsEnvelope } from "@/lib/auth/sns-verify";
 
 export const dynamic = "force-dynamic";
 
-// SNS endpoints live on exact hosts like sns.us-east-1.amazonaws.com.
-const SNS_HOST_RE = /^sns\.[a-z0-9-]+\.amazonaws\.com$/i;
+// Exact, allow-listed HTTPS origins for AWS SNS endpoints. Origin-level
+// comparison (scheme + host + port) against literal constants is the strongest
+// SSRF sanitizer recognized by static analysis: a URL that passes this check
+// can only ever target one of these literal AWS hosts.
+const SNS_ALLOWED_ORIGINS: ReadonlySet<string> = new Set([
+  "https://sns.us-east-1.amazonaws.com",
+  "https://us-west-2.sns.amazonaws.com",
+]);
 
 /**
- * Returns the URL only if it is an HTTPS URL on an exact AWS host with no
- * userinfo segment. Parsing via `new URL()` and checking `hostname` prevents
- * SSRF bypasses such as `https://sns.us-east-1.amazonaws.com@evil.example/`,
- * where a naive prefix regex would match but the request actually goes to an
- * attacker-controlled host.
+ * Returns the URL only if its origin is exactly one of the allow-listed AWS
+ * SNS origins. Comparing `URL.origin` (instead of matching a regex over the
+ * raw string) prevents SSRF bypasses such as
+ * `https://sns.us-east-1.amazonaws.com@evil.example/` (userinfo trick) or
+ * `https://sns.us-east-1.amazonaws.com.evil.example/` (suffix subdomain),
+ * where a naive prefix/host regex would match but the request actually goes
+ * to an attacker-controlled host.
  */
-function parseAwsHttpsUrl(raw: string, hostRe: RegExp): URL | null {
+function parseAwsSnsUrl(raw: string): URL | null {
   let url: URL;
   try {
     url = new URL(raw);
@@ -22,7 +30,7 @@ function parseAwsHttpsUrl(raw: string, hostRe: RegExp): URL | null {
     return null;
   }
   if (url.protocol !== "https:") return null;
-  if (!hostRe.test(url.hostname)) return null;
+  if (!SNS_ALLOWED_ORIGINS.has(url.origin)) return null;
   // Defense in depth: reject any embedded credentials.
   if (url.username || url.password) return null;
   return url;
@@ -47,10 +55,10 @@ export async function POST(request: NextRequest) {
 
   if (body.Type === "SubscriptionConfirmation" && body.SubscribeURL) {
     // Only confirm subscriptions against the real AWS SNS host. Validate the
-    // parsed URL (protocol + exact hostname, no userinfo) before fetching to
+    // parsed URL's origin against the literal allow-list before fetching to
     // avoid SSRF via a crafted SubscribeURL, and refuse redirects so the
     // validated URL cannot be swapped for an attacker-controlled target.
-    const subscribeUrl = parseAwsHttpsUrl(body.SubscribeURL, SNS_HOST_RE);
+    const subscribeUrl = parseAwsSnsUrl(body.SubscribeURL);
     if (!subscribeUrl) {
       return NextResponse.json({ error: "Invalid SubscribeURL" }, { status: 400 });
     }

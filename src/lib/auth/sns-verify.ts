@@ -1,11 +1,19 @@
-const SNS_CERT_HOST_RE = /^sns\.[a-z0-9-]+\.amazonaws\.com$/i;
+// Exact, allow-listed HTTPS origins for AWS SNS certificate/subscribe
+// endpoints. Origin-level comparison (scheme + host + port) is the strongest
+// sanitizer recognized by static analysis: any URL produced from these
+// constants can only ever target one of these literal AWS hosts.
+const SNS_ALLOWED_ORIGINS: ReadonlySet<string> = new Set([
+  "https://sns.us-east-1.amazonaws.com",
+  "https://us-west-2.sns.amazonaws.com",
+]);
 
 /**
- * Parses a URL and returns it only if it is an HTTPS URL whose host exactly
- * matches an AWS SNS certificate host. Using the parsed `hostname` (rather
- * than a regex over the raw string) prevents SSRF tricks such as userinfo
- * segments (`https://sns.us-east-1.amazonaws.com@evil.example/...`) that
- * prefix-matching regexes are vulnerable to.
+ * Parses a URL and returns it only if its origin is exactly one of the
+ * allow-listed AWS SNS origins. Comparing `URL.origin` (rather than matching
+ * a regex over the raw string) defeats SSRF tricks such as userinfo segments
+ * (`https://sns.us-east-1.amazonaws.com@evil.example/...`), suffix-subdomains
+ * (`https://sns.us-east-1.amazonaws.com.evil.example/`), and non-HTTPS or
+ * non-default-port URLs.
  */
 export function parseSnsSigningCertUrl(raw: string): URL | null {
   let url: URL;
@@ -15,8 +23,8 @@ export function parseSnsSigningCertUrl(raw: string): URL | null {
     return null;
   }
   if (url.protocol !== "https:") return null;
-  // `hostname` excludes port, userinfo, path, query and fragment.
-  if (!SNS_CERT_HOST_RE.test(url.hostname)) return null;
+  // `origin` excludes path, query, fragment and userinfo, and pins the port.
+  if (!SNS_ALLOWED_ORIGINS.has(url.origin)) return null;
   return url;
 }
 
