@@ -1,4 +1,24 @@
-const SNS_CERT_URL_RE = /^https:\/\/sns\.[a-z0-9-]+\.amazonaws\.com\//;
+const SNS_CERT_HOST_RE = /^sns\.[a-z0-9-]+\.amazonaws\.com$/i;
+
+/**
+ * Parses a URL and returns it only if it is an HTTPS URL whose host exactly
+ * matches an AWS SNS certificate host. Using the parsed `hostname` (rather
+ * than a regex over the raw string) prevents SSRF tricks such as userinfo
+ * segments (`https://sns.us-east-1.amazonaws.com@evil.example/...`) that
+ * prefix-matching regexes are vulnerable to.
+ */
+export function parseSnsSigningCertUrl(raw: string): URL | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  // `hostname` excludes port, userinfo, path, query and fragment.
+  if (!SNS_CERT_HOST_RE.test(url.hostname)) return null;
+  return url;
+}
 
 export type SnsEnvelope = {
   Type: "Notification" | "SubscriptionConfirmation" | "UnsubscribeConfirmation";
@@ -21,9 +41,13 @@ export type SnsEnvelope = {
  * load on the hot path.
  */
 export async function verifySnsEnvelope(envelope: SnsEnvelope): Promise<boolean> {
-  if (!SNS_CERT_URL_RE.test(envelope.SigningCertURL)) return false;
+  // Only fetch the certificate if the URL is a canonical AWS SNS HTTPS URL.
+  // Parsing first ensures userinfo tricks (e.g. https://sns.us-east-1.amazonaws.com@evil.example/)
+  // cannot redirect the request to an attacker-controlled host.
+  const certUrl = parseSnsSigningCertUrl(envelope.SigningCertURL);
+  if (!certUrl) return false;
 
-  const certificateResponse = await fetch(envelope.SigningCertURL);
+  const certificateResponse = await fetch(certUrl, { redirect: "error" });
   if (!certificateResponse.ok) return false;
   const pem = await certificateResponse.text();
 
