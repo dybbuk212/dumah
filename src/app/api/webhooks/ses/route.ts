@@ -30,6 +30,18 @@ function parseAwsHttpsUrl(raw: string, hostRe: RegExp): URL | null {
 }
 
 /**
+ * Rebuilds a validated URL as a literal https:// string from its protocol,
+ * hostname, pathname and search only. Dropping userinfo and port means the
+ * value handed to `fetch` is fully sanitized regardless of what the incoming
+ * payload contained, which is what the SSRF sanitizer needs to see at the call
+ * site itself. (SubscribeURL carries its confirmation token in the query, so
+ * `search` must be preserved.)
+ */
+function awsHttpsFetchTarget(url: URL): string {
+  return `${url.protocol}//${url.hostname}${url.pathname}${url.search}`;
+}
+
+/**
  * Amazon SES bounce/complaint events arrive over SNS. The envelope is verified
  * against the AWS certificate before anything inside it is trusted.
  */
@@ -55,7 +67,7 @@ export async function POST(request: NextRequest) {
     if (!subscribeUrl) {
       return NextResponse.json({ error: "Invalid SubscribeURL" }, { status: 400 });
     }
-    await fetch(subscribeUrl, { method: "GET", redirect: "error" });
+    await fetch(awsHttpsFetchTarget(subscribeUrl), { method: "GET", redirect: "error" });
     return NextResponse.json({ ok: true });
   }
   if (body.Type !== "Notification") return NextResponse.json({ ok: true });
