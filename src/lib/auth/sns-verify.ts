@@ -1,5 +1,5 @@
 const SNS_ARN_RE = /^arn:(aws|aws-us-gov|aws-cn):sns:([a-z0-9-]+-\d):\d{12}:[A-Za-z0-9_-]{1,256}$/;
-const CERT_PATH_RE = /^\/SimpleNotificationService-[A-Za-z0-9_-]+\.pem$/;
+const CERT_PATH_RE = /^\/SimpleNotificationService-([A-Za-z0-9_-]+)\.pem$/;
 const MAX_CERT_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 5_000;
 
@@ -25,38 +25,95 @@ function snsHostForTopic(topicArn: string): string | null {
   return `sns.${region}.${suffix}`;
 }
 
-/** Accept only the canonical HTTPS SNS certificate URL for this envelope's topic region. */
+/**
+ * Convert an AWS SNS hostname into a compile-time constant origin.
+ * The switch deliberately returns literals rather than reusing a hostname
+ * supplied by the webhook request, so untrusted input never selects a fetch host.
+ */
+function trustedSnsOrigin(hostname: string): string | null {
+  switch (hostname) {
+    case "sns.us-east-1.amazonaws.com": return "https://sns.us-east-1.amazonaws.com";
+    case "sns.us-east-2.amazonaws.com": return "https://sns.us-east-2.amazonaws.com";
+    case "sns.us-west-1.amazonaws.com": return "https://sns.us-west-1.amazonaws.com";
+    case "sns.us-west-2.amazonaws.com": return "https://sns.us-west-2.amazonaws.com";
+    case "sns.af-south-1.amazonaws.com": return "https://sns.af-south-1.amazonaws.com";
+    case "sns.ap-east-1.amazonaws.com": return "https://sns.ap-east-1.amazonaws.com";
+    case "sns.ap-east-2.amazonaws.com": return "https://sns.ap-east-2.amazonaws.com";
+    case "sns.ap-northeast-1.amazonaws.com": return "https://sns.ap-northeast-1.amazonaws.com";
+    case "sns.ap-northeast-2.amazonaws.com": return "https://sns.ap-northeast-2.amazonaws.com";
+    case "sns.ap-northeast-3.amazonaws.com": return "https://sns.ap-northeast-3.amazonaws.com";
+    case "sns.ap-south-1.amazonaws.com": return "https://sns.ap-south-1.amazonaws.com";
+    case "sns.ap-south-2.amazonaws.com": return "https://sns.ap-south-2.amazonaws.com";
+    case "sns.ap-southeast-1.amazonaws.com": return "https://sns.ap-southeast-1.amazonaws.com";
+    case "sns.ap-southeast-2.amazonaws.com": return "https://sns.ap-southeast-2.amazonaws.com";
+    case "sns.ap-southeast-3.amazonaws.com": return "https://sns.ap-southeast-3.amazonaws.com";
+    case "sns.ap-southeast-4.amazonaws.com": return "https://sns.ap-southeast-4.amazonaws.com";
+    case "sns.ap-southeast-5.amazonaws.com": return "https://sns.ap-southeast-5.amazonaws.com";
+    case "sns.ap-southeast-7.amazonaws.com": return "https://sns.ap-southeast-7.amazonaws.com";
+    case "sns.ca-central-1.amazonaws.com": return "https://sns.ca-central-1.amazonaws.com";
+    case "sns.ca-west-1.amazonaws.com": return "https://sns.ca-west-1.amazonaws.com";
+    case "sns.eu-central-1.amazonaws.com": return "https://sns.eu-central-1.amazonaws.com";
+    case "sns.eu-central-2.amazonaws.com": return "https://sns.eu-central-2.amazonaws.com";
+    case "sns.eu-north-1.amazonaws.com": return "https://sns.eu-north-1.amazonaws.com";
+    case "sns.eu-south-1.amazonaws.com": return "https://sns.eu-south-1.amazonaws.com";
+    case "sns.eu-south-2.amazonaws.com": return "https://sns.eu-south-2.amazonaws.com";
+    case "sns.eu-west-1.amazonaws.com": return "https://sns.eu-west-1.amazonaws.com";
+    case "sns.eu-west-2.amazonaws.com": return "https://sns.eu-west-2.amazonaws.com";
+    case "sns.eu-west-3.amazonaws.com": return "https://sns.eu-west-3.amazonaws.com";
+    case "sns.il-central-1.amazonaws.com": return "https://sns.il-central-1.amazonaws.com";
+    case "sns.me-central-1.amazonaws.com": return "https://sns.me-central-1.amazonaws.com";
+    case "sns.me-south-1.amazonaws.com": return "https://sns.me-south-1.amazonaws.com";
+    case "sns.mx-central-1.amazonaws.com": return "https://sns.mx-central-1.amazonaws.com";
+    case "sns.sa-east-1.amazonaws.com": return "https://sns.sa-east-1.amazonaws.com";
+    case "sns.us-gov-east-1.amazonaws.com": return "https://sns.us-gov-east-1.amazonaws.com";
+    case "sns.us-gov-west-1.amazonaws.com": return "https://sns.us-gov-west-1.amazonaws.com";
+    case "sns.cn-north-1.amazonaws.com.cn": return "https://sns.cn-north-1.amazonaws.com.cn";
+    case "sns.cn-northwest-1.amazonaws.com.cn": return "https://sns.cn-northwest-1.amazonaws.com.cn";
+    default: return null;
+  }
+}
+
+/** Validate the supplied certificate URL, then return a new URL with a literal AWS origin. */
 export function parseSnsSigningCertUrl(raw: string, topicArn: string): URL | null {
   const expectedHost = snsHostForTopic(topicArn);
   if (!expectedHost || typeof raw !== "string" || raw.length > 2048) return null;
   try {
-    const url = new URL(raw);
-    if (url.protocol !== "https:" || url.hostname !== expectedHost || url.port !== "" ||
-        url.username || url.password || url.search || url.hash || !CERT_PATH_RE.test(url.pathname)) return null;
-    return url;
+    const supplied = new URL(raw);
+    if (supplied.protocol !== "https:" || supplied.hostname !== expectedHost || supplied.port !== "" ||
+        supplied.username || supplied.password || supplied.search || supplied.hash) return null;
+    const certMatch = CERT_PATH_RE.exec(supplied.pathname);
+    const origin = trustedSnsOrigin(supplied.hostname);
+    if (!certMatch || !origin) return null;
+    return new URL(`/SimpleNotificationService-${certMatch[1]}.pem`, origin);
   } catch {
     return null;
   }
 }
 
-/** SNS confirmation URLs must target the same regional SNS endpoint and match the signed envelope. */
+/** Validate the signed callback, then rebuild it on a compile-time constant AWS SNS origin. */
 export function parseSnsSubscribeUrl(raw: string, envelope: SnsEnvelope): URL | null {
   const expectedHost = snsHostForTopic(envelope.TopicArn);
-  if (!expectedHost || typeof raw !== "string" || raw.length > 4096) return null;
+  if (!expectedHost || typeof raw !== "string" || raw.length > 4096 || !envelope.Token) return null;
   try {
-    const url = new URL(raw);
-    if (url.protocol !== "https:" || url.hostname !== expectedHost || url.port !== "" ||
-        url.username || url.password || url.pathname !== "/" || url.hash) return null;
-    const params = url.searchParams;
+    const supplied = new URL(raw);
+    if (supplied.protocol !== "https:" || supplied.hostname !== expectedHost || supplied.port !== "" ||
+        supplied.username || supplied.password || supplied.pathname !== "/" || supplied.hash) return null;
+    const params = supplied.searchParams;
     if (params.get("Action") !== "ConfirmSubscription" || params.get("TopicArn") !== envelope.TopicArn ||
-        !envelope.Token || params.get("Token") !== envelope.Token) return null;
-    return url;
+        params.get("Token") !== envelope.Token) return null;
+    const origin = trustedSnsOrigin(supplied.hostname);
+    if (!origin) return null;
+    const trustedUrl = new URL("/", origin);
+    trustedUrl.searchParams.set("Action", "ConfirmSubscription");
+    trustedUrl.searchParams.set("TopicArn", envelope.TopicArn);
+    trustedUrl.searchParams.set("Token", envelope.Token);
+    return trustedUrl;
   } catch {
     return null;
   }
 }
 
-/** Verifies the SNS signature using a bounded request to the topic's regional AWS SNS certificate endpoint. */
+/** Verifies the SNS signature using a bounded request to a fixed, allowlisted AWS SNS origin. */
 export async function verifySnsEnvelope(envelope: SnsEnvelope): Promise<boolean> {
   if (!envelope || !["Notification", "SubscriptionConfirmation", "UnsubscribeConfirmation"].includes(envelope.Type) ||
       !["1", "2"].includes(envelope.SignatureVersion) || typeof envelope.Signature !== "string" ||
