@@ -133,9 +133,15 @@ export async function verifySnsEnvelope(envelope: SnsEnvelope): Promise<boolean>
   } catch {
     return false;
   }
-  if (!certificateResponse.ok) return false;
+  if (!certificateResponse.ok) {
+    await certificateResponse.body?.cancel().catch(() => {});
+    return false;
+  }
   const declaredLength = Number(certificateResponse.headers.get("content-length"));
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_CERT_BYTES) return false;
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_CERT_BYTES) {
+    await certificateResponse.body?.cancel().catch(() => {});
+    return false;
+  }
   if (!certificateResponse.body) return false;
 
   const reader = certificateResponse.body.getReader();
