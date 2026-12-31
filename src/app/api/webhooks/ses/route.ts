@@ -10,6 +10,10 @@ export const dynamic = "force-dynamic";
  * against the AWS certificate before anything inside it is trusted.
  */
 export async function POST(request: NextRequest) {
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > 256 * 1024) {
+    return NextResponse.json({ error: "Payload too large" }, { status: 413 });
+  }
   const raw = await request.text();
   if (raw.length > 256 * 1024) return NextResponse.json({ error: "Payload too large" }, { status: 413 });
   let body: SnsEnvelope;
