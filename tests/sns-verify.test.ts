@@ -11,7 +11,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("SNS URL validation", () => {
   it("accepts only the regional AWS SNS certificate endpoint", () => {
-    expect(parseSnsSigningCertUrl(base.SigningCertURL, topicArn)?.hostname).toBe("sns.us-east-1.amazonaws.com");
+    expect(parseSnsSigningCertUrl(base.SigningCertURL, topicArn)?.toString()).toBe("https://sns.us-east-1.amazonaws.com/SimpleNotificationService-abc123.pem");
+    expect(parseSnsSigningCertUrl("https://sns.us-east-1.amazonaws.com/SimpleNotificationService-abc.pem", "arn:aws:sns:us-east-1:123456789012:topic")).not.toBeNull();
+    expect(parseSnsSigningCertUrl("https://sns.ap-unknown-9.amazonaws.com/SimpleNotificationService-abc.pem", "arn:aws:sns:ap-unknown-9:123456789012:topic")).toBeNull();
     for (const url of [
       "http://sns.us-east-1.amazonaws.com/SimpleNotificationService-abc.pem",
       "https://sns.us-west-2.amazonaws.com/SimpleNotificationService-abc.pem",
@@ -33,7 +35,9 @@ describe("SNS URL validation", () => {
   it("requires a signed confirmation URL matching the topic and token", () => {
     const envelope = { ...base, Type: "SubscriptionConfirmation" as const, Token: "secret-token" };
     const valid = "https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&TopicArn=arn%3Aaws%3Asns%3Aus-east-1%3A123456789012%3Ases-events&Token=secret-token";
-    expect(parseSnsSubscribeUrl(valid, envelope)?.hostname).toBe("sns.us-east-1.amazonaws.com");
+    const rebuilt = parseSnsSubscribeUrl(valid, envelope);
+    expect(rebuilt?.origin).toBe("https://sns.us-east-1.amazonaws.com");
+    expect(rebuilt?.searchParams.get("Token")).toBe("secret-token");
     expect(parseSnsSubscribeUrl(valid.replace("secret-token", "wrong"), envelope)).toBeNull();
     expect(parseSnsSubscribeUrl(valid.replace("sns.us-east-1.amazonaws.com", "169.254.169.254"), envelope)).toBeNull();
     expect(parseSnsSubscribeUrl(valid.replace("https://", "http://"), envelope)).toBeNull();
