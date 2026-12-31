@@ -5,6 +5,30 @@ import { verifySnsEnvelope, type SnsEnvelope } from "@/lib/auth/sns-verify";
 
 export const dynamic = "force-dynamic";
 
+// SNS endpoints live on exact hosts like sns.us-east-1.amazonaws.com.
+const SNS_HOST_RE = /^sns\.[a-z0-9-]+\.amazonaws\.com$/i;
+
+/**
+ * Returns the URL only if it is an HTTPS URL on an exact AWS host with no
+ * userinfo segment. Parsing via `new URL()` and checking `hostname` prevents
+ * SSRF bypasses such as `https://sns.us-east-1.amazonaws.com@evil.example/`,
+ * where a naive prefix regex would match but the request actually goes to an
+ * attacker-controlled host.
+ */
+function parseAwsHttpsUrl(raw: string, hostRe: RegExp): URL | null {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (!hostRe.test(url.hostname)) return null;
+  // Defense in depth: reject any embedded credentials.
+  if (url.username || url.password) return null;
+  return url;
+}
+
 /**
  * Amazon SES bounce/complaint events arrive over SNS. The envelope is verified
  * against the AWS certificate before anything inside it is trusted.
@@ -23,7 +47,15 @@ export async function POST(request: NextRequest) {
   }
 
   if (body.Type === "SubscriptionConfirmation" && body.SubscribeURL) {
-    await fetch(body.SubscribeURL, { method: "GET" });
+    // Only confirm subscriptions against the real AWS SNS host. Validate the
+    // parsed URL (protocol + exact hostname, no userinfo) before fetching to
+    // avoid SSRF via a crafted SubscribeURL, and refuse redirects so the
+    // validated URL cannot be swapped for an attacker-controlled target.
+    const subscribeUrl = parseAwsHttpsUrl(body.SubscribeURL, SNS_HOST_RE);
+    if (!subscribeUrl) {
+      return NextResponse.json({ error: "Invalid SubscribeURL" }, { status: 400 });
+    }
+    await fetch(subscribeUrl, { method: "GET", redirect: "error" });
     return NextResponse.json({ ok: true });
   }
   if (body.Type !== "Notification") return NextResponse.json({ ok: true });

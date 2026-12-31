@@ -84,10 +84,21 @@ export async function composeLogical(input: ComposeInput): Promise<LogicalMessag
   };
 }
 
+/**
+ * Escapes a display name for use inside a quoted RFC 5322 header value.
+ * Backslashes and double quotes must both be escaped; escaping only quotes
+ * (the previous behavior) allowed the escape character itself to "eat" the
+ * closing quote (incomplete escaping), letting a crafted fromName break out
+ * of the quoted string and inject arbitrary headers.
+ */
+export function escapeDisplayName(name: string): string {
+  return name.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/[\r\n]+/g, " ");
+}
+
 export async function composeMimeBytes(msg: LogicalMessage): Promise<Buffer> {
   const composer = new MailComposer({
     envelope: { from: msg.envelopeFrom, to: msg.envelopeTo },
-    from: `"${msg.fromName.replace(/"/g, '\\"')}" <${msg.fromAddress}>`,
+    from: `"${escapeDisplayName(msg.fromName)}" <${msg.fromAddress}>`,
     to: msg.to,
     replyTo: msg.replyTo,
     subject: msg.subject,
